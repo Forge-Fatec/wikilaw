@@ -11,6 +11,7 @@ import { AcompanhamentosDialog } from './components/AcompanhamentosDialog'
 import { useAcompanhamentos } from './components/hooks/useAcompanhamentos'
 import { MAX_RESULTADOS_ANALISE, type PesquisaAtiva } from './analiseIa'
 import { FiltroFontes } from './components/FiltroFontes'
+import { IndicadoresDashboard } from './components/IndicadoresDashboard'
 import { PanoramaTribunal } from './components/PanoramaTribunal'
 import { CaseDocumentUpload } from './components/CaseDocumentUpload'
 import { ThemeToggle } from './components/ThemeToggle'
@@ -266,9 +267,9 @@ function GraficoDashboard({
       {carregando ? (
         <p className="chart-loading">Carregando gráfico...</p>
       ) : erro ? (
-        <p className="chart-error">{erro}</p>
+        <p className="chart-error">Gráfico indisponível.</p>
       ) : vazio ? (
-        <p className="chart-loading">Nenhuma decisão na pesquisa atual.</p>
+        <p className="chart-empty">Nenhuma decisão na pesquisa atual.</p>
       ) : (
         <BarChartDistribuicao
           data={dados ?? []}
@@ -510,7 +511,10 @@ function App({
         }
       : null,
   )
-  const indicadores = dashboard.dados?.indicadores
+  const dashboardCarregando = carregando || (!erro && dashboard.carregando)
+  const dashboardErro = erro
+    ? 'Os indicadores estão indisponíveis porque a pesquisa falhou.'
+    : dashboard.erro
 
   const buscar = useCallback(async () => {
     if (contexto.processando) return
@@ -1210,37 +1214,21 @@ function App({
             </p>
             {escopo === 'pesquisa' ? (
               <>
-                {!erro && !carregando && indicadores && (
-                  <section className="indicadores" aria-label="Indicadores da pesquisa">
-                    <div className="indicador">
-                      <span className="indicador-label">ADERÊNCIA</span>
-                      <strong className="indicador-valor">
-                        {indicadores.aderencia === null
-                          ? '—'
-                          : `${indicadores.aderencia}%`}
-                      </strong>
-                      <span className="indicador-detalhe">
-                        {indicadores.classificadas
-                          ? `${indicadores.favoraveis} de ${indicadores.classificadas} decisões favoráveis ao recurso`
-                          : 'Nenhuma decisão com resultado identificado'}
-                      </span>
-                    </div>
-                    <div className="indicador">
-                      <span className="indicador-label">DECISÕES ANALISADAS</span>
-                      <strong className="indicador-valor">
-                        {indicadores.totalDecisoes}
-                      </strong>
-                      <span className="indicador-detalhe">
-                        {indicadores.classificadas} com resultado identificado
-                      </span>
-                    </div>
-                  </section>
-                )}
+                <IndicadoresDashboard
+                  rotulo="Indicadores da pesquisa"
+                  indicadores={dashboard.dados?.indicadores}
+                  carregando={dashboardCarregando}
+                  erro={dashboardErro}
+                  mensagemVazio={filtros.jurisprudencia
+                    ? 'Nenhuma decisão encontrada para os filtros atuais.'
+                    : 'Ative o filtro Jurisprudência para ver as decisões analisadas.'}
+                  onTentarNovamente={erro ? undefined : dashboard.tentarNovamente}
+                />
                 <GraficoDashboard
                   titulo="Resultado dos recursos"
                   dados={dashboard.dados?.distribuicaoMerito}
-                  carregando={dashboard.carregando}
-                  erro={dashboard.erro}
+                  carregando={dashboardCarregando}
+                  erro={dashboardErro}
                   selecionada={selecao.resultado}
                   onSelecionar={(item) => alternarSelecao('resultado', item)}
                   onLimparSelecao={() => limparSelecao('resultado')}
@@ -1248,8 +1236,8 @@ function App({
                 <GraficoDashboard
                   titulo="Decisões por órgão julgador"
                   dados={dashboard.dados?.distribuicaoCamaraTurma}
-                  carregando={dashboard.carregando}
-                  erro={dashboard.erro}
+                  carregando={dashboardCarregando}
+                  erro={dashboardErro}
                   horizontal
                   selecionada={selecao.orgaoJulgador}
                   onSelecionar={(item) => alternarSelecao('orgaoJulgador', item)}
@@ -1258,8 +1246,8 @@ function App({
                 <GraficoDashboard
                   titulo="Evolução Temporal da Tese"
                   dados={dashboard.dados?.evolucaoAnual}
-                  carregando={dashboard.carregando}
-                  erro={dashboard.erro}
+                  carregando={dashboardCarregando}
+                  erro={dashboardErro}
                 />
               </>
             ) : (

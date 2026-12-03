@@ -1033,6 +1033,36 @@ select,
   font-size: 12.5px;
   color: var(--muted);
 }
+.dashboard-estado {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.dashboard-estado-erro {
+  border-color: var(--error-border);
+  background: var(--error-bg);
+  color: var(--error);
+}
+.dashboard-estado-erro p {
+  margin: 0;
+}
+.dashboard-estado-erro button {
+  margin-top: 8px;
+  padding: 4px 8px;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
 
 .card {
   background: var(--surface);
@@ -1771,6 +1801,7 @@ select,
   text-align: center;
 }
 .chart-container .chart-loading,
+.chart-container .chart-empty,
 .chart-container .chart-error {
   padding: 40px 0;
   text-align: center;
@@ -1778,7 +1809,7 @@ select,
   color: var(--muted);
 }
 .chart-container .chart-error {
-  color: var(--terracotta-dark);
+  color: var(--error);
 }
 /* O Recharts deixa o gráfico focável: some o contorno no clique, fica no teclado. */
 .chart-container .recharts-wrapper:focus:not(:focus-visible),

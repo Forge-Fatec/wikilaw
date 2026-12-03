@@ -10,6 +10,18 @@ busca.
 Só jurisprudência entra nas agregações: em precedentes o campo `decisao` traz a
 tese firmada, não o resultado do recurso; doutrina não tem decisão.
 
+## Estados do dashboard — SCRUM-299
+
+- **Carregando (SCRUM-311):** indicadores e gráficos informam que a consulta
+  está em andamento. Os valores aguardam a resposta do recorte atual.
+- **Sem decisões (SCRUM-312):** o painel explica o recorte vazio e mostra zero
+  decisões analisadas. A aderência aparece como `—` quando não pode ser calculada.
+- **Erro (SCRUM-313):** o painel informa a falha. Se a consulta do dashboard
+  falhar, **Tentar novamente** recarrega o mesmo recorte e mantém os resultados
+  da pesquisa na tela.
+
+Os cenários são cobertos por `npm run test:e2e -- dashboard.spec.ts` no `frontend`.
+
 ## Critérios de aceitação — SCRUM-193
 
 - **CA01 — Indicadores principais:** DADO que a pesquisa possui decisões, QUANDO o
