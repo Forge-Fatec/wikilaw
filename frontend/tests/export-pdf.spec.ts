@@ -25,6 +25,7 @@ const DOCUMENTS = Array.from({ length: 12 }, (_, index) => ({
   id: index + 1, fonte: index < 6 ? 'TJDFT' : 'STJ', categoria: 'decisoes',
   titulo: `Acórdão ${index + 1}`, resumoOuEmenta: 'Proteção do consumidor.', decisao: 'Recurso provido.',
   tribunal: index < 6 ? 'TJDFT' : 'STJ', dataPublicacao: `2025-01-${String(index + 1).padStart(2, '0')}`,
+  dataJulgamento: `2025-01-${String(index + 1).padStart(2, '0')}`,
 }))
 
 async function prepare(page: Page, documents = DOCUMENTS) {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { API_BASE } from '../../api'
 import { apiFetch } from '../../auth'
 
@@ -61,7 +61,7 @@ function urlDoRecorte(recorte: RecorteDashboard): string {
 }
 
 interface Resposta {
-  url: string
+  consulta: { url: string; body: string | null }
   dados: Dashboard | null
   erro: string | null
 }
@@ -73,37 +73,37 @@ export function useDashboard(recorte: RecorteDashboard | null) {
   const body = recorte?.idsDecisoes !== undefined ? JSON.stringify({
     idsDecisoes: recorte.idsDecisoes, resultado: recorte.resultado, orgaoJulgador: recorte.orgaoJulgador,
   }) : null
-  const key = url && `${url}:${body ?? ''}`
+  const consulta = useMemo(() => url ? { url, body } : null, [url, body])
   const [resposta, setResposta] = useState<Resposta | null>(null)
 
   useEffect(() => {
-    if (!url) return
+    if (!consulta) return
 
-    // Descarta respostas de um recorte que já mudou (filtro trocado no meio da consulta).
-    let ativo = true
-    apiFetch(body ? `${API_BASE}/api/dashboard/resultados` : url, body ? {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body,
-    } : undefined)
+    const { url, body } = consulta
+    const controller = new AbortController()
+    const { signal } = controller
+    apiFetch(body ? `${API_BASE}/api/dashboard/resultados` : url, {
+      signal,
+      ...(body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body } : {}),
+    })
       .then((res) => {
         if (!res.ok) throw new Error(`Erro ao carregar o dashboard (status ${res.status})`)
         return res.json() as Promise<Dashboard>
       })
       .then((dados) => {
-        if (ativo) setResposta({ url: key!, dados, erro: null })
+        if (!signal.aborted) setResposta({ consulta, dados, erro: null })
       })
       .catch(() => {
-        if (ativo) setResposta({ url: key!, dados: null, erro: ERRO_DASHBOARD })
+        if (!signal.aborted) setResposta({ consulta, dados: null, erro: ERRO_DASHBOARD })
       })
 
-    return () => {
-      ativo = false
-    }
-  }, [url, body, key])
+    return () => controller.abort()
+  }, [consulta])
 
-  if (!url) return { dados: DASHBOARD_VAZIO, carregando: false, erro: null }
+  if (!consulta) return { dados: DASHBOARD_VAZIO, carregando: false, erro: null }
 
   // Enquanto a resposta do recorte atual não chega, não reaproveita a anterior.
-  const atual = resposta?.url === key ? resposta : null
+  const atual = resposta?.consulta === consulta ? resposta : null
   return {
     dados: atual?.dados ?? null,
     carregando: atual === null,

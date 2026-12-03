@@ -161,8 +161,13 @@ function dataDoDocumento(documento: Documento): string | null {
 function noRecorteBase(doc: Documento, filtros: Record<DocType, boolean>, fontes: string[], tribunal: string, dataDe: string, dataAte: string) {
   if (!filtros[doc.type] || (fontes.length > 0 && !fontes.includes(doc.fonte))
       || (tribunal !== TODOS_OS_TRIBUNAIS && doc.tribunal !== tribunal)) return false
-  const date = dataDoDocumento(doc)
-  return !date || ((!dataDe || date >= dataDe) && (!dataAte || date <= dataAte))
+  if (!dataDe && !dataAte) return true
+  if (dataDe && dataAte && dataDe > dataAte) return false
+
+  // O recorte de decisões usado pela API do dashboard filtra pelo julgamento.
+  const data = doc.type === 'jurisprudencia' ? doc.dataJulgamento : dataDoDocumento(doc)
+  if (!data) return doc.type !== 'jurisprudencia'
+  return (!dataDe || data >= dataDe) && (!dataAte || data <= dataAte)
 }
 
 function formatarData(data: string | null): string {
@@ -349,11 +354,10 @@ async function carregarDocumentos(
   termo: string,
   fontes: string[],
   signal: AbortSignal,
-): Promise<Documento[]> {
+) {
+  const tipos = Object.keys(CATEGORIA_POR_TIPO) as DocType[]
   const respostas = await Promise.allSettled(
-    (Object.keys(CATEGORIA_POR_TIPO) as DocType[]).map((tipo) =>
-      carregarCategoria(tipo, termo, fontes, signal),
-    ),
+    tipos.map((tipo) => carregarCategoria(tipo, termo, fontes, signal)),
   )
 
   const documentos = respostas.flatMap((resposta) =>
@@ -363,7 +367,10 @@ async function carregarDocumentos(
     throw new Error('Nenhuma categoria pôde ser carregada')
   }
 
-  return documentos
+  return {
+    documentos,
+    jurisprudenciaDisponivel: respostas[tipos.indexOf('jurisprudencia')].status === 'fulfilled',
+  }
 }
 
 function App({
@@ -489,14 +496,18 @@ function App({
   const [documentos, setDocumentos] = useState<Documento[]>([])
   const [carregando, setCarregando] = useState(false)
   const [erro, setErro] = useState<string | null>(null)
+  const [jurisprudenciaDisponivel, setJurisprudenciaDisponivel] = useState(true)
   const [paginaAtual, setPaginaAtual] = useState(1)
   const [documentoSelecionado, setDocumentoSelecionado] =
     useState<Documento | null>(null)
 
   // O dashboard é calculado no back com o mesmo recorte da lista. Só
   // jurisprudência entra na conta, então sem ela não há o que consultar.
-  const dashboard = useDashboard(
-    pesquisou && filtros.jurisprudencia
+  const periodoInvalido = Boolean(dataDe && dataAte && dataDe > dataAte)
+  const podeConsultarDashboard = pesquisou && !carregando && !erro && jurisprudenciaDisponivel
+    && filtros.jurisprudencia && !periodoInvalido
+  const dadosDashboard = useDashboard(
+    podeConsultarDashboard
       ? {
           termo: consultaPesquisada,
           fontes: fontesPesquisadas,
@@ -510,6 +521,14 @@ function App({
         }
       : null,
   )
+  const dashboard = {
+    ...dadosDashboard,
+    carregando: carregando || dadosDashboard.carregando,
+    erro: filtros.jurisprudencia && (erro || !jurisprudenciaDisponivel)
+      ? 'Não foi possível carregar as decisões da pesquisa para montar o dashboard.'
+      : dadosDashboard.erro,
+    dados: filtros.jurisprudencia && !jurisprudenciaDisponivel ? null : dadosDashboard.dados,
+  }
   const indicadores = dashboard.dados?.indicadores
 
   const buscar = useCallback(async () => {
@@ -535,8 +554,6 @@ function App({
     setPesquisou(true)
     setErroExportacao(null)
     setExportacaoConcluida(false)
-    setTermoPesquisado(query.trim())
-    setFontesPesquisadas(fontes)
     setCarregando(true)
     setErro(null)
     setPaginaAtual(1)
@@ -548,6 +565,8 @@ function App({
         const tipos: Record<string, DocType> = { decisoes: 'jurisprudencia', precedentes: 'precedente', doutrina: 'doutrina' }
         setDocumentos(response.itens.map(item => ({ ...toDocumento(tipos[item.documento.categoria], item.documento), trechoSimilar: item.trecho, similaridade: { percentual: item.percentual, secao: item.secao, justificativa: item.justificativa } })))
         setTermoPesquisado(query.trim())
+        setFontesPesquisadas(fontes)
+        setJurisprudenciaDisponivel(true)
         setConsultaPesquisada('')
         setDocumentoUsado(contexto.documento?.nome ?? null)
         setTextoDocumentoPesquisado(contexto.documento?.texto ?? null)
@@ -560,14 +579,17 @@ function App({
         ? await prepareSearchContext(query.trim(), contexto.documento.texto, carga.signal)
         : query.trim()
       if (carga.signal.aborted) return
+      const resultados = await carregarDocumentos(consulta, fontes, carga.signal)
+      if (carga.signal.aborted) return
       setTermoPesquisado(query.trim())
+      setFontesPesquisadas(fontes)
       setConsultaPesquisada(consulta)
       setDocumentoUsado(contexto.documento?.nome ?? null)
       setResultadoSimilar(false)
       setNotaSimilar(null)
       setOrdenacao(current => current === 'relevancia' ? 'mais-recentes' : current)
-      const resultados = await carregarDocumentos(consulta, fontes, carga.signal)
-      if (!carga.signal.aborted) setDocumentos(resultados)
+      setDocumentos(resultados.documentos)
+      setJurisprudenciaDisponivel(resultados.jurisprudenciaDisponivel)
     } catch (error) {
       if (!carga.signal.aborted) {
         setErro((contexto.documento || buscaSimilar) && error instanceof Error
@@ -823,13 +845,43 @@ function App({
     voltarParaPrimeiraPagina()
   }
 
+  async function restaurarFontes() {
+    setFontesDesmarcadas([])
+    if (!fontesPesquisadas.length) return
+    if (resultadoSimilar) {
+      // A busca semântica já carregou os candidatos de todas as fontes.
+      setFontesPesquisadas([])
+      return
+    }
+
+    cargaRef.current?.abort()
+    const carga = new AbortController()
+    cargaRef.current = carga
+    setCarregando(true)
+    setErro(null)
+    try {
+      const resultados = await carregarDocumentos(consultaPesquisada, [], carga.signal)
+      if (carga.signal.aborted) return
+      setDocumentos(resultados.documentos)
+      setJurisprudenciaDisponivel(resultados.jurisprudenciaDisponivel)
+      setFontesPesquisadas([])
+    } catch {
+      if (!carga.signal.aborted) {
+        setDocumentos([])
+        setErro(ERRO_CARREGAMENTO)
+      }
+    } finally {
+      if (!carga.signal.aborted) setCarregando(false)
+    }
+  }
+
   function limparFiltros() {
     setFiltros(TODOS_OS_TIPOS)
     setTribunal(TODOS_OS_TRIBUNAIS)
     setDataDe('')
     setDataAte('')
     setSelecao(SEM_SELECAO)
-    setFontesDesmarcadas([])
+    void restaurarFontes()
     voltarParaPrimeiraPagina()
   }
 
@@ -875,6 +927,13 @@ function App({
   if (dataAte) {
     filtrosAtivos.push({ chave: 'dataAte', rotulo: `Até ${formatarDataCurta(dataAte)}`, remover: () => setDataAte('') })
   }
+  if (fontesPesquisadas.length > 0) {
+    filtrosAtivos.push({
+      chave: 'fontes',
+      rotulo: `Fontes: ${fontesPesquisadas.join(', ')}`,
+      remover: () => { void restaurarFontes() },
+    })
+  }
   if (selecao.resultado) {
     filtrosAtivos.push({
       chave: 'resultado',
@@ -900,9 +959,9 @@ function App({
     })
   }
 
-  // O contador do botão Filtros soma as fontes desmarcadas, que não viram chip:
-  // elas só valem na próxima pesquisa.
-  const totalFiltros = filtrosAtivos.length + (fontesDesmarcadas.length ? 1 : 0)
+  // As fontes editadas no formulário só entram no recorte ao pesquisar.
+  const fontesPendentes = fontesDesmarcadas.length > 0 && fontesPesquisadas.length === 0
+  const totalFiltros = filtrosAtivos.length + Number(fontesPendentes)
 
   // A mesma busca aparece no hero e na barra fixa (as duas compartilham o
   // texto digitado); os ids mudam para não repetir no DOM durante a transição.
@@ -1139,6 +1198,7 @@ function App({
                       <button
                         type="button"
                         className="chip"
+                        disabled={filtro.chave === 'fontes' && carregando}
                         aria-label={`Remover filtro ${filtro.rotulo}`}
                         onClick={() => {
                           filtro.remover()
@@ -1154,7 +1214,7 @@ function App({
               )}
               {/* Fontes desmarcadas não viram chip, mas também são limpas por aqui. */}
               {totalFiltros > 0 && (
-                <button type="button" className="clear-link" onClick={limparFiltros}>
+                <button type="button" className="clear-link" disabled={carregando} onClick={limparFiltros}>
                   Limpar filtros
                 </button>
               )}
