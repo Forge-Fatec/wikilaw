@@ -729,6 +729,7 @@ nav a.active {
 /* Acompanha a rolagem da lista; se não couber na tela, rola por dentro. */
 .panorama {
   grid-area: panorama;
+  min-width: 0;
   position: sticky;
   /* --altura-barra só existe enquanto a barra de busca está fixa no topo. */
   top: calc(var(--altura-barra, 0px) + 24px);
@@ -750,11 +751,10 @@ nav a.active {
   font-size: 28px;
 }
 .panorama .chart-container {
-  padding: 18px 16px 10px;
+  padding: 16px;
 }
 .panorama .chart-container h3 {
-  font-size: 16px;
-  margin-bottom: 10px;
+  font-size: 18px;
 }
 
 .panorama-tribunal {
@@ -767,6 +767,7 @@ nav a.active {
 }
 .escopo-painel button {
   flex: 1;
+  white-space: normal;
 }
 
 .escopo-atual {
@@ -805,7 +806,7 @@ nav a.active {
 
 @media (max-width: 1080px) {
   .content {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-areas: 'panorama' 'results';
   }
   .panorama {
@@ -813,16 +814,12 @@ nav a.active {
     max-height: none;
     overflow: visible;
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
   }
-    .panorama .indicadores,
-  .panorama-tribunal {
-    grid-column: 1 / -1;
-  }
-    .escopo-painel {
-    grid-column: 1 / -1;
-  }
-    .escopo-atual {
+  .panorama .indicadores,
+  .panorama-tribunal,
+  .escopo-painel,
+  .escopo-atual {
     grid-column: 1 / -1;
   }
 }
@@ -1756,6 +1753,7 @@ select,
   gap: 20px;
 }
 .chart-container {
+  min-width: 0;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -1769,6 +1767,23 @@ select,
   margin: 0 0 14px;
   color: var(--ink);
   text-align: center;
+}
+.dashboard-chart-legend {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  color: var(--secondary);
+  font-size: 13px;
+  font-weight: 600;
+}
+.dashboard-chart-swatch {
+  width: 12px;
+  height: 12px;
+  flex: 0 0 12px;
+  border-radius: 3px;
+  background: var(--terracotta-dark);
 }
 .chart-container .chart-loading,
 .chart-container .chart-error {
@@ -1928,13 +1943,14 @@ select,
     width: 100%;
   }
   .panorama {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .hero h1 {
     font-size: 27px;
   }
   .panorama .indicador {
     padding: 12px 14px;
+    overflow-wrap: anywhere;
   }
   .panorama .indicador-valor {
     font-size: 24px;

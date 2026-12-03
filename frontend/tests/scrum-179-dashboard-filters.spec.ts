@@ -1,5 +1,5 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
-import { abrirEPesquisar } from './helpers/test-helper'
+import { abrirEPesquisar, clicarNaCategoriaDoGrafico } from './helpers/test-helper'
 
 type Decisao = { id: number; resultado: string; orgaoJulgador: string }
 
@@ -87,34 +87,8 @@ function grafico(page: Page, titulo: string) {
   return page.locator('.chart-container').filter({ has: page.getByRole('heading', { name: titulo }) })
 }
 
-// Os eixos têm orientações diferentes; o tick localiza a faixa clicável de
-// cada categoria mesmo quando a barra é curta.
 async function clicarNaBarra(page: Page, titulo: string, indice: number) {
-  const container = grafico(page, titulo)
-  const eixo = titulo === 'Resultado dos recursos' ? 'x' : 'y'
-  const superficie = container.locator('svg.recharts-surface')
-  let position = { x: 0, y: 0 }
-
-  await expect(async () => {
-    await container.evaluate(async (el) => {
-      el.scrollIntoView({ block: 'center' })
-      await new Promise((pronto) => requestAnimationFrame(() => requestAnimationFrame(pronto)))
-    })
-    const [svg, tick, area] = await Promise.all([
-      superficie.boundingBox(),
-      container.locator(`.recharts-${eixo}Axis .recharts-cartesian-axis-tick-line`).nth(indice).boundingBox(),
-      container.locator('.recharts-cartesian-grid').boundingBox(),
-    ])
-    if (!svg || !tick || !area) throw new Error(`Gráfico "${titulo}" não renderizado`)
-    const [x, y] = eixo === 'x'
-      ? [tick.x + tick.width / 2, area.y + area.height / 2]
-      : [area.x + area.width / 2, tick.y + tick.height / 2]
-    position = { x: x - svg.x, y: y - svg.y }
-    await superficie.hover({ position, timeout: 3_000 })
-    await expect(container.locator('.recharts-tooltip-wrapper')).toBeVisible({ timeout: 1_500 })
-  }).toPass({ timeout: 20_000 })
-
-  await superficie.click({ position })
+  await clicarNaCategoriaDoGrafico(grafico(page, titulo), indice)
 }
 
 function valor(page: Page, rotulo: string) {

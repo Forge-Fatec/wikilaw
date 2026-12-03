@@ -30,6 +30,14 @@ tese firmada, não o resultado do recurso; doutrina não tem decisão.
   filtros, QUANDO visualizar o dashboard, ENTÃO os indicadores e gráficos
   refletirão o recorte ativo da pesquisa.
 
+## Visualização dos gráficos — SCRUM-298
+
+Os gráficos usam a legenda **Decisões judiciais** para identificar a série.
+Os rótulos longos podem quebrar linha, com a categoria completa disponível
+no tooltip. O gráfico de resultados usa barras horizontais nos cartões mais
+estreitos, e a evolução anual mantém os anos no eixo horizontal, espaçando
+as marcas para evitar sobreposição. O tooltip exibe a contagem exata.
+
 ## Endpoints
 
 | Endpoint | Retorno |
