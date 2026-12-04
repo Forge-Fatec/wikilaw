@@ -39,8 +39,9 @@ case "$phase" in
     fi
     "${compose[@]}" up -d --no-deps --pull never "${services[-1]}"
     endpoint=$("${compose[@]}" port "${services[-1]}" "$port")
-    for ((attempt=1; attempt<=60; attempt++)); do
-      if curl -fsS --max-time 3 "http://${endpoint/0.0.0.0:/127.0.0.1:}/api/auth/csrf" >/dev/null; then
+    deadline=$((SECONDS + 300))
+    while ((SECONDS < deadline)); do
+      if curl -fs --max-time 3 "http://${endpoint/0.0.0.0:/127.0.0.1:}/api/auth/csrf" >/dev/null; then
         printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$role" "$*" >> deployed-images.log
         exit 0
       fi

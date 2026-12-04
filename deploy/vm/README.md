@@ -21,7 +21,10 @@ migrations pendentes no PostgreSQL da VM do banco.
    ou ajuste esses valores para o endereço e a porta da implantação.
 3. Nas VMs de aplicação, instale Docker Compose v2 e curl. O usuário de deploy
    precisa executar Docker e gravar o log na pasta de deploy. Para pacotes privados,
-   autentique esse usuário no GHCR com credencial de leitura.
+   autentique esse usuário no GHCR com credencial de leitura. Os limites de
+   memória e CPU dos containers podem ser ajustados no `.env` por serviço com
+   as variáveis `FRONTEND_MEMORY`, `FRONTEND_CPUS`, `BACKEND_MEMORY`,
+   `BACKEND_CPUS`, `EMBEDDINGS_MEMORY` e `EMBEDDINGS_CPUS`.
 4. Crie o environment `vm` no GitHub e configure:
 
    | Tipo | Nome | Conteúdo |
