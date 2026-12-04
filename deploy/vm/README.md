@@ -1,5 +1,7 @@
 # Deploy do WikiLaw nas VMs
 
+Veja o [teste no VirtualBox com capturas e falha proposital](TESTE.md).
+
 O CI valida o commit da `main` e publica as três imagens no GHCR. O job de deploy
 passa as referências por digest para `release.sh`. O script usa SSH para baixar
 todas as imagens antes de trocar qualquer serviço. O Docker Compose sobe embeddings,
@@ -12,7 +14,8 @@ migrations pendentes no PostgreSQL da VM do banco.
    No `.env` dessa pasta, configure `BACKEND_PRIVATE_IP` com o IPv4 privado
    da VM de back. Crie `backend.env` com as configurações da aplicação, incluindo
    `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`,
-   `SPRING_DATASOURCE_PASSWORD` e `WIKILAW_EMBEDDING_URL=http://embeddings:8000`.
+   `SPRING_DATASOURCE_PASSWORD`, `WIKILAW_VECTOR_ENABLED=true` e
+   `WIKILAW_EMBEDDING_URL=http://embeddings:8000`.
    Use o endereço privado e o banco já configurado na VM do PostgreSQL.
    Defina as configurações de autenticação, importação e IA conforme o ambiente.
 2. Na VM de front, coloque `front.compose.yml` em `/opt/wikilaw/front/`.
@@ -31,7 +34,7 @@ migrations pendentes no PostgreSQL da VM do banco.
    | --- | --- | --- |
    | Variáveis | `FRONT_SSH`, `BACK_SSH` | Destinos no formato `usuario@host` |
    | Variáveis opcionais | `FRONT_SSH_PORT`, `BACK_SSH_PORT` | Porta SSH, padrão 22 |
-   | Variáveis | `WIKILAW_URL`, `SMOKE_TERM` | Endereço acessível pelo runner e termo que retorna resultados na base |
+   | Variáveis | `WIKILAW_URL`, `SMOKE_TERM` | Endereço acessível pelo runner e termo com resultados em uma base com dados indexados |
    | Secrets | `VM_SSH_KEY`, `VM_SSH_KNOWN_HOSTS` | Chave do usuário de deploy e chaves públicas verificadas dos hosts |
    | Secrets | `SMOKE_LOGIN`, `SMOKE_PASSWORD` | Credenciais de uma conta de validação |
 
