@@ -31,6 +31,7 @@ imagem, mantendo o código da aplicação.
 | Atualização | Os três containers passaram a usar os novos digests. As quatro verificações passaram |
 | Imagem inexistente | O download do front falhou antes de qualquer troca. O ID do backend permaneceu igual |
 | Rollback | Os digests de referência foram reaplicados. Site, login e buscas passaram novamente |
+| Reaplicação | Os três digests da atualização voltaram a rodar. Site, login e buscas passaram pela quarta vez |
 
 ![Console da VM de front com as etapas do deploy e as verificações](evidencias/front.png)
 
