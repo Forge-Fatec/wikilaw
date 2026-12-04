@@ -5,13 +5,18 @@ on:
     branches: [main, develop]
   pull_request:
   workflow_dispatch:
+    inputs:
+      publish_images:
+        description: Publish images for the selected commit to GHCR
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   embedding-service-tests:
@@ -90,7 +95,7 @@ jobs:
     container:
       image: mcr.microsoft.com/playwright:v1.62.1-noble
       options: --user 1001
-    continue-on-error: true
+    continue-on-error: ${{ github.ref != 'refs/heads/main' && !(github.event_name == 'workflow_dispatch' && inputs.publish_images) }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -142,3 +147,90 @@ jobs:
 
       - name: Build application images
         run: docker compose build backend frontend
+
+  publish-images:
+    name: Publish application images to GHCR
+    if: >-
+      vars.WIKILAW_PUBLISH_IMAGES == 'true' &&
+      ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'workflow_dispatch' && inputs.publish_images))
+    needs: [docker-build, embedding-service-tests]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      frontend: ${{ steps.images.outputs.frontend }}
+      backend: ${{ steps.images.outputs.backend }}
+      embeddings: ${{ steps.images.outputs.embeddings }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and publish images
+        id: images
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          export DOCKER_CONFIG
+          DOCKER_CONFIG="$(mktemp -d)"
+          trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for service in frontend backend embeddings; do
+            image="ghcr.io/${GITHUB_REPOSITORY,,}-$service:$GITHUB_SHA"
+            docker build --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+              --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$image" "$service"
+            docker push "$image"
+            reference=$(docker image inspect --format '{{index .RepoDigests 0}}' "$image")
+            docker buildx imagetools inspect "$reference" > /dev/null
+            echo "$service=$reference" >> "$GITHUB_OUTPUT"
+            echo "$service: $reference" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+  deploy-vms:
+    name: Update the WikiLaw VMs
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.WIKILAW_VM_DEPLOY == 'true'
+    needs: publish-images
+    runs-on: ${{ vars.WIKILAW_DEPLOY_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 30
+    environment: vm
+    concurrency:
+      group: wikilaw-vm-deploy
+      cancel-in-progress: false
+    env:
+      FRONTEND_IMAGE: ${{ needs.publish-images.outputs.frontend }}
+      BACKEND_IMAGE: ${{ needs.publish-images.outputs.backend }}
+      EMBEDDINGS_IMAGE: ${{ needs.publish-images.outputs.embeddings }}
+      FRONT_SSH: ${{ vars.FRONT_SSH }}
+      BACK_SSH: ${{ vars.BACK_SSH }}
+      FRONT_SSH_PORT: ${{ vars.FRONT_SSH_PORT }}
+      BACK_SSH_PORT: ${{ vars.BACK_SSH_PORT }}
+      WIKILAW_URL: ${{ vars.WIKILAW_URL }}
+      SMOKE_TERM: ${{ vars.SMOKE_TERM }}
+      SMOKE_LOGIN: ${{ secrets.SMOKE_LOGIN }}
+      SMOKE_PASSWORD: ${{ secrets.SMOKE_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure SSH
+        env:
+          SSH_KEY: ${{ secrets.VM_SSH_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.VM_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          : "${SSH_KEY:?}" "${SSH_KNOWN_HOSTS:?}"
+          umask 077
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+      - name: Apply and verify the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [[ "$current" != "$GITHUB_SHA" ]]; then
+            echo "A main já mudou. Deploy ignorado para este commit." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          bash deploy/vm/release.sh
+          echo "Deploy validado para $GITHUB_SHA." >> "$GITHUB_STEP_SUMMARY"

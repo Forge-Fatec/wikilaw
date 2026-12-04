@@ -1,0 +1,23 @@
+services:
+  embeddings:
+    image: ${EMBEDDINGS_IMAGE:?Informe a imagem de embeddings}
+    restart: unless-stopped
+    mem_limit: ${EMBEDDINGS_MEMORY:-1024m}
+    cpus: ${EMBEDDINGS_CPUS:-1}
+    environment:
+      EMBEDDING_THREADS: ${EMBEDDING_THREADS:-1}
+    volumes:
+      - embedding_models:/models
+
+  backend:
+    image: ${BACKEND_IMAGE:?Informe a imagem do backend}
+    restart: unless-stopped
+    mem_limit: ${BACKEND_MEMORY:-384m}
+    cpus: ${BACKEND_CPUS:-1}
+    ports:
+      - "${BACKEND_PRIVATE_IP:?Informe o IP privado do backend}:8080:8080"
+    env_file:
+      - backend.env
+
+volumes:
+  embedding_models:
