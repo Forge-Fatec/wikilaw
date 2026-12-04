@@ -8,6 +8,17 @@ todas as imagens antes de trocar qualquer serviço. O Docker Compose sobe embedd
 backend e frontend nessa ordem. Ao iniciar, o backend usa Flyway para aplicar as
 migrations pendentes no PostgreSQL da VM do banco.
 
+## Publicação no GHCR
+
+Defina `WIKILAW_PUBLISH_IMAGES=true` nas variáveis do repositório. Depois de um
+push na `main` com CI aprovado, o workflow publica as três imagens com a tag do
+commit e consulta cada digest no GHCR. O resumo da execução registra as referências.
+
+Para testar antes do merge, abra o workflow **CI** em **Actions**, escolha a
+branch do PR em **Run workflow** e marque `publish_images`. A execução manual
+publica as imagens dessa branch depois do CI. O job de atualização das VMs
+é executado somente após um push na `main` com `WIKILAW_VM_DEPLOY=true`.
+
 ## Preparação
 
 1. Na VM de back, coloque `back.compose.yml` em `/opt/wikilaw/back/`.
@@ -43,9 +54,9 @@ migrations pendentes no PostgreSQL da VM do banco.
    `WIKILAW_DEPLOY_RUNNER` no repositório com o label de um runner Linux autorizado
    nessa rede, preparado com SSH, Python 3 e GitHub CLI. As portas encaminhadas
    pelo VirtualBox para `127.0.0.1` só estão acessíveis na máquina hospedeira.
-5. Com o ambiente preparado, defina a variável do repositório `WIKILAW_VM_DEPLOY`
-   como `true`. O próximo push na `main` dispara a publicação e o deploy se o CI
-   passar.
+5. Com o acesso e o environment preparados, defina também a variável do
+   repositório `WIKILAW_VM_DEPLOY=true`. O próximo push na `main` atualiza as VMs
+   depois que a publicação das imagens terminar com sucesso.
 
 ## Verificação e recuperação
 

@@ -5,6 +5,11 @@ on:
     branches: [main, develop]
   pull_request:
   workflow_dispatch:
+    inputs:
+      publish_images:
+        description: Publish images for the selected commit to GHCR
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -90,7 +95,7 @@ jobs:
     container:
       image: mcr.microsoft.com/playwright:v1.62.1-noble
       options: --user 1001
-    continue-on-error: ${{ github.ref != 'refs/heads/main' }}
+    continue-on-error: ${{ github.ref != 'refs/heads/main' && !(github.event_name == 'workflow_dispatch' && inputs.publish_images) }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -145,7 +150,10 @@ jobs:
 
   publish-images:
     name: Publish application images to GHCR
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.WIKILAW_VM_DEPLOY == 'true'
+    if: >-
+      vars.WIKILAW_PUBLISH_IMAGES == 'true' &&
+      ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'workflow_dispatch' && inputs.publish_images))
     needs: [docker-build, embedding-service-tests]
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -174,12 +182,14 @@ jobs:
               --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$image" "$service"
             docker push "$image"
             reference=$(docker image inspect --format '{{index .RepoDigests 0}}' "$image")
+            docker buildx imagetools inspect "$reference" > /dev/null
             echo "$service=$reference" >> "$GITHUB_OUTPUT"
             echo "$service: $reference" >> "$GITHUB_STEP_SUMMARY"
           done
 
   deploy-vms:
     name: Update the WikiLaw VMs
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.WIKILAW_VM_DEPLOY == 'true'
     needs: publish-images
     runs-on: ${{ vars.WIKILAW_DEPLOY_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 30

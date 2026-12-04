@@ -11,7 +11,8 @@ Runs on every pull request, on pushes to `main` and `develop`, and manually (`wo
 | Frontend checks | Node 22: `npm ci`, `npm run lint`, `npm run build` |
 | Playwright (chromium, firefox, webkit) | E2E tests with a mocked API, inside `mcr.microsoft.com/playwright`; report uploaded for 7 days. Failures block image publication and deploy on `main`. On other branches they remain non-blocking |
 | Build Docker images | After backend, frontend and Playwright: `docker compose config` and `docker compose build backend frontend` |
-| Publish and deploy to VMs | On a successful push to `main` with `WIKILAW_VM_DEPLOY=true`, publish application images to GHCR and deploy by digest. See [VM deployment](../deploy/vm/README.md) for setup and rollback |
+| Publish application images | With `WIKILAW_PUBLISH_IMAGES=true`, publish after a successful push to `main` or an explicit manual run with `publish_images=true`. Verify each digest in GHCR |
+| Deploy to VMs | After publishing from a push to `main`, deploy by digest if `WIKILAW_VM_DEPLOY=true`. See [VM deployment](../deploy/vm/README.md) for setup and rollback |
 
 That is 5 jobs and 7 checks on the PR (one Playwright check per browser).
 
