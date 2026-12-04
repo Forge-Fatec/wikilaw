@@ -9,8 +9,9 @@ Runs on every pull request, on pushes to `main` and `develop`, and manually (`wo
 | Embedding service contract tests | Python 3.12 + pytest on `embeddings/`, with a stub encoder (no model download) |
 | Backend unit tests | Java 25 + Maven: `./mvnw --batch-mode verify` (JUnit on H2, JaCoCo report) |
 | Frontend checks | Node 22: `npm ci`, `npm run lint`, `npm run build` |
-| Playwright (chromium, firefox, webkit) | E2E tests with a mocked API, inside `mcr.microsoft.com/playwright`; report uploaded for 7 days. Failures do not block the pipeline yet (`continue-on-error`) |
+| Playwright (chromium, firefox, webkit) | E2E tests with a mocked API, inside `mcr.microsoft.com/playwright`; report uploaded for 7 days. Failures block image publication and deploy on `main`. On other branches they remain non-blocking |
 | Build Docker images | After backend, frontend and Playwright: `docker compose config` and `docker compose build backend frontend` |
+| Publish and deploy to VMs | On a successful push to `main` with `WIKILAW_VM_DEPLOY=true`, publish application images to GHCR and deploy by digest. See [VM deployment](../deploy/vm/README.md) for setup and rollback |
 
 That is 5 jobs and 7 checks on the PR (one Playwright check per browser).
 
