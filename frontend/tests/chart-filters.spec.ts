@@ -155,10 +155,14 @@ test.describe('filtro pela seleção nos gráficos', () => {
     ).toBeVisible()
     await expect.poll(() => consultas.at(-1)?.get('resultado')).toBe('Provido')
 
-    printStep(cenario, 'Removendo pelo chip')
+    printStep(cenario, 'Removendo pelo chip: o recorte sem seleção já foi consultado e vem do cache')
+    const consultasAntes = consultas.length
     await page.getByRole('button', { name: 'Remover filtro Provido' }).click()
     await expect(page.getByText('5 documentos encontrados')).toBeVisible()
-    await expect.poll(() => consultas.at(-1)?.has('resultado')).toBe(false)
+    await expect(
+      page.getByRole('button', { name: 'Remover filtro Provido' }),
+    ).toHaveCount(0)
+    expect(consultas).toHaveLength(consultasAntes)
   })
 
   test('combina as seleções dos dois gráficos', async ({ page }) => {

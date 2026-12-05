@@ -189,8 +189,9 @@ test('SCRUM-179: gráficos filtram dashboard e resultados; limpar restaura a pes
   })
 
   await etapa('CA04: limpar filtros restaura indicadores, gráficos e resultados', async () => {
+    // O recorte sem filtros já foi consultado no início: volta do cache, sem nova chamada.
+    const consultasAntes = consultas.length
     await page.getByRole('button', { name: 'Limpar filtros' }).click()
-    await expect.poll(() => consultas.at(-1)).toBe('termo=dano+moral')
     await expect(page.getByRole('list', { name: 'Filtros ativos' })).toHaveCount(0)
     await expect(valor(page, 'DECISÕES ANALISADAS')).toHaveText('4')
     await expect(valor(page, 'ADERÊNCIA')).toHaveText('50%')
@@ -203,6 +204,7 @@ test('SCRUM-179: gráficos filtram dashboard e resultados; limpar restaura a pes
     await expect(page.locator('article.card h3')).toHaveText([
       'Documento 5', 'Documento 4', 'Documento 3', 'Documento 2', 'Documento 1',
     ])
+    expect(consultas).toHaveLength(consultasAntes)
     await screenshot(page, testInfo, '03-pesquisa-restaurada')
   })
 })
