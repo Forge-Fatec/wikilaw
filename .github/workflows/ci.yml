@@ -16,7 +16,7 @@ concurrency:
 jobs:
   embedding-service-tests:
     name: Embedding service contract tests
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
@@ -141,7 +141,7 @@ jobs:
     name: Build Docker images
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    needs: [backend-tests, frontend-checks, playwright-tests]
+    needs: [embedding-service-tests, backend-tests, frontend-checks, playwright-tests]
     env:
       POSTGRES_PASSWORD: ci-only-password
 
