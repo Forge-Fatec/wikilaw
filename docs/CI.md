@@ -31,7 +31,7 @@ Um PR só é aprovado com todos os checks verdes. Isso faz do CI parte da **Defi
 | --- | --- |
 | Ferramenta de CI | GitHub Actions (`.github/workflows/ci.yml`) |
 | Gatilhos | push em `main`/`develop`, todo `pull_request`, execução manual (`workflow_dispatch`) |
-| Máquina | Runners Linux hospedados pelo GitHub (`ubuntu-24.04`; `ubuntu-latest` no job de embeddings) |
+| Máquina | Runners Linux hospedados pelo GitHub (`ubuntu-24.04` em todos os jobs) |
 | Jobs | 5 definidos; 7 checks no PR (o Playwright vira 3 pela matriz de navegadores) |
 | Serviço de embeddings | Python 3.12 + pytest: testes de contrato sem baixar o modelo |
 | Backend | Java 25 + Maven: `./mvnw --batch-mode verify` (75 classes de teste) |
@@ -142,9 +142,9 @@ flowchart TD
         P1[Embedding service<br/>contract tests]
         P2[Backend unit tests<br/>./mvnw verify]
         P3[Frontend checks<br/>npm ci · lint · build]
-        P4[Playwright ×3<br/>chromium · firefox · webkit<br/>falha não bloqueia]
+        P4[Playwright ×3<br/>chromium · firefox · webkit]
     end
-    P2 & P3 & P4 --> N{Backend ou frontend falhou?}
+    P1 & P2 & P3 & P4 --> N{Algum job falhou?}
     N -->|sim| R[Pipeline vermelho<br/>Docker é pulado]
     N -->|não| DK[Build Docker images<br/>compose config · compose build]
     DK --> OK{Build passou?}
@@ -161,7 +161,7 @@ flowchart TD
 
 Os jobs de embeddings, backend, frontend e os três do Playwright rodam ao mesmo tempo, cada um na sua máquina. O tempo total é o do job mais lento somado ao build Docker, e não a soma de todos.
 
-O job de embeddings não está no `needs` do build Docker: ele roda em paralelo e reprova o pipeline se falhar, mas não impede o build das imagens.
+Todos os jobs de validação estão no `needs` do build Docker: se qualquer um falhar (embeddings, backend, frontend ou um dos navegadores do Playwright), o pipeline fica vermelho e as imagens não são construídas.
 
 ### 4.2 Configurações globais do workflow
 
@@ -195,7 +195,7 @@ concurrency:
 ```yaml
 embedding-service-tests:
   name: Embedding service contract tests
-  runs-on: ubuntu-latest
+  runs-on: ubuntu-24.04
   timeout-minutes: 5
   steps:
     - uses: actions/checkout@v4
@@ -226,6 +226,16 @@ backend-tests:
     - uses: actions/setup-java@v4
       with: { distribution: temurin, java-version: "25", cache: maven }
     - run: ./mvnw --batch-mode verify
+    - name: Upload backend test reports
+      if: ${{ !cancelled() }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: backend-test-reports
+        path: |
+          backend/target/surefire-reports/
+          backend/target/site/jacoco/
+        if-no-files-found: ignore
+        retention-days: 7
 ```
 
 - `actions/checkout@v4` baixa o código do commit que disparou o pipeline.
@@ -233,7 +243,8 @@ backend-tests:
 - `./mvnw` é o Maven Wrapper: usa a versão do Maven definida no projeto, sem depender do que está instalado na máquina.
 - `--batch-mode` deixa o Maven não interativo e com log limpo, próprio para CI.
 - `verify` executa as fases do Maven em ordem: compilar, compilar os testes, rodar os testes (Surefire), empacotar o `.jar` e verificar.
-- O **JaCoCo** acompanha os testes e gera o relatório de cobertura em `backend/target/site/jacoco/` (o mesmo que o SonarQube lê). No CI ele não tem limite mínimo e não é publicado como artefato.
+- O **JaCoCo** acompanha os testes e gera o relatório de cobertura em `backend/target/site/jacoco/` (o mesmo que o SonarQube lê). No CI ele ainda não tem limite mínimo.
+- **Upload backend test reports**: publica o artefato `backend-test-reports` com os relatórios do Surefire (um arquivo por classe de teste, com o nome do teste que falhou, a mensagem e o stack trace) e o relatório HTML do JaCoCo. Roda com `if: !cancelled()`, ou seja, também quando os testes falham, que é quando o relatório mais ajuda. Fica disponível por 7 dias na página da execução.
 - `timeout-minutes: 15` mata o job se ele travar, para não consumir horas de máquina.
 
 ### 4.5 Job 3: Frontend checks
@@ -265,7 +276,6 @@ playwright-tests:
   container:
     image: mcr.microsoft.com/playwright:v1.62.1-noble
     options: --user 1001
-  continue-on-error: true
   timeout-minutes: 15
   strategy:
     fail-fast: false
@@ -290,7 +300,7 @@ playwright-tests:
 - **`--project=<navegador>`**: roda só o projeto daquele navegador definido no `playwright.config.ts`.
 - **`if: !cancelled()`**: o relatório é enviado mesmo quando os testes falham. É justamente nesse caso que ele é mais útil.
 - **`upload-artifact`**: guarda o relatório HTML (com screenshots, vídeos e traces das falhas) por 7 dias, para download na página da execução.
-- **`continue-on-error: true`**: uma falha no Playwright não deixa o pipeline vermelho nem bloqueia o build Docker. Ver a [seção 8](#8-limitações-conhecidas-e-justificativas).
+- **Sem `continue-on-error`**: uma falha em qualquer navegador deixa o check vermelho, reprova o pipeline e impede o build Docker. A opção existiu de 18/09 a 04/12/2026, enquanto os testes estabilizavam; foi removida na SCRUM-304 (US07), depois de 12 execuções seguidas sem falha nos três navegadores.
 
 ### 4.7 Job 5: Build Docker images
 
@@ -299,7 +309,7 @@ docker-build:
   name: Build Docker images
   runs-on: ubuntu-24.04
   timeout-minutes: 20
-  needs: [backend-tests, frontend-checks, playwright-tests]
+  needs: [embedding-service-tests, backend-tests, frontend-checks, playwright-tests]
   env:
     POSTGRES_PASSWORD: ci-only-password
   steps:
@@ -329,7 +339,7 @@ O nome de cada check segue o formato **Workflow / Job (evento)**, por exemplo `C
 
 ### 4.9 O que acontece dentro de cada job
 
-Cada coluna é um job, executado numa máquina própria. Os passos de uma coluna rodam em sequência; as colunas rodam ao mesmo tempo, menos o build Docker, que espera backend, frontend e Playwright.
+Cada coluna é um job, executado numa máquina própria. Os passos de uma coluna rodam em sequência; as colunas rodam ao mesmo tempo, menos o build Docker, que espera todos os outros.
 
 ```mermaid
 flowchart TB
@@ -337,7 +347,7 @@ flowchart TB
         E1[Checkout] --> E2[Setup Python] --> E3[pip install<br/>fastapi · pytest · httpx] --> E4[pytest<br/>encoder simulado]
     end
     subgraph B [Backend · Java 25]
-        B1[Checkout] --> B2[Setup Java<br/>cache Maven] --> B3[./mvnw verify<br/>compila · JUnit · .jar]
+        B1[Checkout] --> B2[Setup Java<br/>cache Maven] --> B3[./mvnw verify<br/>compila · JUnit · .jar] --> B4[Upload dos relatórios<br/>mesmo com falha]
     end
     subgraph F [Frontend · Node 22]
         F1[Checkout] --> F2[Setup Node<br/>cache npm] --> F3[npm ci] --> F4[npm run lint] --> F5[npm run build<br/>tsc + vite]
@@ -345,7 +355,7 @@ flowchart TB
     subgraph P [Playwright ×3 · imagem oficial]
         P1[Checkout + Setup Node] --> P2[npm ci] --> P3["npm run test:e2e<br/>só o projeto do navegador"] --> P4[Upload do relatório<br/>mesmo com falha]
     end
-    subgraph D [Docker · depois de B, F e P]
+    subgraph D [Docker · depois de E, B, F e P]
         D1[Checkout] --> D2[compose config] --> D3[compose build<br/>backend + frontend]
     end
 ```
@@ -361,16 +371,26 @@ flowchart TD
     S[Step executa um comando] --> X{Código de saída é 0?}
     X -->|sim| NX[Próximo step]
     NX --> S
-    X -->|não| CE{Job tem continue-on-error?}
-    CE -->|sim| W[Falha registrada no log<br/>pipeline não é reprovado]
-    CE -->|não| RD[Job vermelho<br/>jobs com needs são pulados<br/>PR bloqueado]
+    X -->|não| RD[Job vermelho<br/>steps seguintes pulados, menos os uploads de relatório<br/>jobs com needs são pulados<br/>pipeline reprovado]
 ```
 
 *Figura 4: decisão de sucesso ou falha de um job.*
 
-- Um step que falha faz os steps seguintes do mesmo job serem pulados, exceto os marcados com `if: ${{ !cancelled() }}`, como o upload do relatório do Playwright.
-- Com `continue-on-error: true`, a falha do job fica registrada no log, mas não reprova o pipeline nem impede os jobs que dependem dele.
-- Sem essa opção, o job fica vermelho, os jobs com `needs` apontando para ele são pulados e o PR fica bloqueado.
+- Um step que falha faz os steps seguintes do mesmo job serem pulados, exceto os marcados com `if: ${{ !cancelled() }}`, como os uploads dos relatórios do backend e do Playwright.
+- O job fica vermelho, os jobs com `needs` apontando para ele são pulados e o PR mostra o check com erro.
+- Nenhum job usa `continue-on-error`: toda falha de validação reprova o pipeline.
+
+### 4.11 Onde ver o detalhe de uma falha
+
+| Check que falhou | Onde está o detalhe |
+| --- | --- |
+| Embedding service contract tests | Log do step *Test service without downloading model weights*: o pytest mostra o teste, a linha e o valor esperado |
+| Backend unit tests | Log do step *Run backend tests* (resumo `Tests run / Failures / Errors` e o `[ERROR]` de cada teste) e o artefato `backend-test-reports` |
+| Frontend checks | Log do step *Lint frontend* (arquivo, linha e regra do ESLint) ou *Build frontend* (arquivo, linha e código do erro `TS`) |
+| Playwright (navegador) | Log do step *Run Playwright tests* e o artefato `playwright-report-<navegador>`, com screenshot, vídeo e trace |
+| Build Docker images | Log do step *Validate Compose configuration* ou *Build application images* |
+
+Para chegar lá: no PR, **Details** ao lado do check vermelho; os artefatos ficam no fim da página da execução (**Summary → Artifacts**).
 
 ---
 
@@ -528,15 +548,12 @@ O SonarQube aponta bugs, vulnerabilidades, code smells, duplicação e cobertura
 
 | Ponto | Situação atual | Justificativa ou plano |
 | --- | --- | --- |
-| Playwright não bloqueia | `continue-on-error: true`: uma falha não deixa o pipeline vermelho | Testes em estabilização; tornar obrigatório quando estiverem confiáveis |
-| Embeddings fora do `needs` | O build Docker não espera o job de embeddings | Incluir `embedding-service-tests` no `needs` do `docker-build` |
-| `ubuntu-latest` no job de embeddings | Os outros jobs fixam `ubuntu-24.04` | Fixar `ubuntu-24.04` também, pelo mesmo motivo de reprodutibilidade |
 | Nome do job do backend | "Backend unit tests" roda unitários e integração juntos | Renomear ou separar com Surefire (`*Test`) e Failsafe (`*IT`) |
 | H2 no lugar do PostgreSQL | Testes usam H2 no modo PostgreSQL; os de pgvector são pulados | H2 não reproduz tudo (JSONB, pgvector); usar Testcontainers com PostgreSQL real |
 | API simulada no Playwright | Interface testada sem backend | Adicionar poucos E2E reais com `docker compose up` e testes de contrato |
 | IA sempre simulada | Nenhum teste chama o Gemini de verdade | Teste manual com chave real; um smoke test opcional com secret no GitHub |
 | Sem testes unitários no front | Lógica do front testada só pela interface | Adicionar Vitest + Testing Library |
-| Cobertura sem limite | O JaCoCo mede a cobertura do backend, mas o relatório não é publicado e não há mínimo exigido | Publicar o relatório como artefato, definir um mínimo e medir o front com Vitest |
+| Cobertura sem limite | O JaCoCo mede a cobertura do backend e o relatório é publicado no artefato `backend-test-reports`, mas não há mínimo exigido | Definir um mínimo e medir o front com Vitest |
 | Sonar fora do CI | Análise só local | SonarCloud com quality gate no PR |
 | Sem CD | Imagens são construídas, mas não publicadas | Publicar no GitHub Container Registry e fazer deploy em homologação |
 
@@ -545,13 +562,11 @@ O SonarQube aponta bugs, vulnerabilidades, code smells, duplicação e cobertura
 ## 9. Próximos passos: de CI para CD
 
 1. **Proteção de branch** em `develop` (a `main` já exige PR): exigir os checks verdes e uma revisão para o merge.
-2. **Playwright obrigatório**: remover `continue-on-error` quando os testes estiverem estáveis.
-3. **Ajustes no workflow**: fixar `ubuntu-24.04` no job de embeddings e incluí-lo no `needs` do build Docker.
-4. **Cobertura de testes**: publicar o relatório do JaCoCo, exigir um mínimo e ligar o quality gate do SonarCloud no PR.
-5. **Segurança**: Dependabot para dependências e scan de vulnerabilidades nas imagens (por exemplo, Trivy).
-6. **Release**: ao criar uma tag `v*`, publicar as imagens versionadas no GitHub Container Registry.
-7. **Continuous Delivery**: deploy automático em homologação; produção com aprovação manual (GitHub Environments).
-8. **Monitoramento**: health check (Spring Actuator) e logs centralizados, fechando o ciclo DevOps.
+2. **Cobertura de testes**: exigir um mínimo no JaCoCo e ligar o quality gate do SonarCloud no PR.
+3. **Segurança**: Dependabot para dependências e scan de vulnerabilidades nas imagens (por exemplo, Trivy).
+4. **Release**: ao criar uma tag `v*`, publicar as imagens versionadas no GitHub Container Registry.
+5. **Continuous Delivery**: deploy automático em homologação; produção com aprovação manual (GitHub Environments).
+6. **Monitoramento**: health check (Spring Actuator) e logs centralizados, fechando o ciclo DevOps.
 
 ---
 
@@ -563,7 +578,7 @@ O SonarQube aponta bugs, vulnerabilidades, code smells, duplicação e cobertura
 | Mudou a versão do Java ou do Node | Atualizar `java-version`/`node-version` no `ci.yml` **e** a imagem base no `Dockerfile` correspondente |
 | Nova variável obrigatória no compose (`${VAR:?...}`) | Adicionar um valor descartável em `env` do job `docker-build` |
 | Novo teste que chama API externa | Simular a API (`HttpServer` falso no backend, `page.route` no Playwright); o CI não tem chaves |
-| Check do Playwright verde, mas com dúvida | Abrir o log do job ou baixar o artefato `playwright-report-<navegador>` |
+| Check vermelho | Abrir **Details** no PR e ver a [seção 4.11](#411-onde-ver-o-detalhe-de-uma-falha) |
 | Rodar o pipeline sem novo commit | Aba **Actions** → **CI** → **Run workflow** |
 
 Para reproduzir o CI na máquina antes do push:
@@ -645,7 +660,7 @@ Para rodar em paralelo (feedback mais rápido) e isolar a falha: o check vermelh
 <details>
 <summary><b>8. Como funciona a ordem dos jobs?</b></summary>
 
-Embeddings, backend, frontend e os três Playwright rodam em paralelo. O `docker-build` tem `needs` e só começa depois que backend, frontend e Playwright terminam.
+Embeddings, backend, frontend e os três Playwright rodam em paralelo. O `docker-build` tem `needs` e só começa depois que todos os outros jobs passam.
 </details>
 
 <details>
@@ -657,7 +672,7 @@ O comando devolve um código de saída diferente de zero, o step falha, o job fi
 <details>
 <summary><b>10. O Playwright verde significa que todos os testes passaram?</b></summary>
 
-Não necessariamente. O job tem `continue-on-error: true`, então uma falha nele não derruba o pipeline. É uma escolha temporária enquanto os testes estabilizam. Para confirmar, é preciso abrir o log ou o relatório do job.
+Sim. Desde a SCRUM-304 o job não tem mais `continue-on-error`: se um teste falhar em qualquer navegador, o check fica vermelho e o build Docker é pulado.
 </details>
 
 <details>
@@ -723,7 +738,7 @@ Menor privilégio. O token que o pipeline recebe só pode ler o repositório; um
 <details>
 <summary><b>21. Por que fixar <code>ubuntu-24.04</code> em vez de <code>ubuntu-latest</code>?</b></summary>
 
-Reprodutibilidade. O `latest` muda de versão sem aviso e pode quebrar o build sem nenhuma mudança no código. O job de embeddings ainda usa `ubuntu-latest` e está na lista de ajustes.
+Reprodutibilidade. O `latest` muda de versão sem aviso e pode quebrar o build sem nenhuma mudança no código. Por isso todos os jobs usam `ubuntu-24.04`.
 </details>
 
 <details>
