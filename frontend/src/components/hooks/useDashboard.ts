@@ -158,6 +158,12 @@ export function useDashboard(recorte: RecorteDashboard | null) {
     let ativo = true
     let desistir: (() => void) | null = null
     const espera = setTimeout(() => {
+      // Outro componente pode ter trazido este recorte durante a espera.
+      const guardada = emCache(key)
+      if (guardada) {
+        setResposta({ url: key, dados: guardada, erro: null })
+        return
+      }
       const consulta = consultar(key, url, body)
       desistir = consulta.desistir
       consulta.promessa
