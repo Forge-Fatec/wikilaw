@@ -8,11 +8,11 @@ jurisprudência e doutrina para avaliar esses padrões. A consulta de
 jurisprudência por fonte, tribunal e período também varria e ordenava muitos
 registros antes de devolver a primeira página.
 
-A migration V16 adiciona índices GIN parciais com `pg_trgm` nos campos que essas
+A migration V17 adiciona índices GIN parciais com `pg_trgm` nos campos que essas
 duas buscas consultam. O PostgreSQL pode combinar os índices com `BitmapOr`.
 Os precedentes reaproveitam os índices da V6. Um índice B-tree parcial atende à
 igualdade em fonte e tribunal, ao intervalo de julgamento e à ordenação
-descendente da página. A V16 preserva tokenização, comparações, filtros,
+descendente da página. A V17 preserva tokenização, comparações, filtros,
 ordenação e paginação. [PostgreSQL — índices com pg_trgm](https://www.postgresql.org/docs/18/pgtrgm.html)
 
 ## Como reproduzir
@@ -32,7 +32,7 @@ ordenação e paginação. [PostgreSQL — índices com pg_trgm](https://www.pos
    psql $env:WIKILAW_BENCH_DSN -X -f backend/benchmarks/search-performance/plans.sql
    ```
 
-3. Suba a versão otimizada para aplicar a V16, atualize as estatísticas das
+3. Suba a versão otimizada para aplicar a V17, atualize as estatísticas das
    tabelas e repita exatamente as mesmas consultas.
 
    ```powershell
@@ -47,13 +47,16 @@ ordem e campos dos itens paginados. O script falha se uma resposta divergir
 ou se ultrapassar o p95 informado por `-MaxP95Ms`. A história fornecida não
 informa um valor numérico para esse limite.
 
-A V16 cria os índices em uma transação e bloqueia escritas nas tabelas afetadas
+A V17 cria os índices em uma transação e bloqueia escritas nas tabelas afetadas
 durante a criação. O tempo de aplicação depende do tamanho do acervo.
+
+Na integração com a sprint, aplique primeiro a V16 da SCRUM-302. A migration
+de índices foi numerada como V17 para respeitar essa ordem no Flyway.
 
 ## Resultado medido
 
 PostgreSQL 18.6 em Windows, Intel Core i5-13420H, Java 25 e o mesmo processo do
-backend antes e depois da V16. Foram 300.000 documentos sintéticos, 10 rodadas
+backend antes e depois da V17. Foram 300.000 documentos sintéticos, 10 rodadas
 de aquecimento e 30 amostras por consulta em cada fase, com uma requisição por
 vez. Os 11 índices novos somaram 112 MB nesse acervo.
 
@@ -68,7 +71,7 @@ vez. Os 11 índices novos somaram 112 MB nesse acervo.
 | Sem resultados | 0 | 84,39 → 4,94 | 131,28 → 6,23 |
 
 As sete respostas HTTP foram idênticas por SHA-256. A variação em precedentes
-serve como referência, pois a V16 não cria índices nessa tabela.
+serve como referência, pois a V17 não cria índices nessa tabela.
 
 No `EXPLAIN (ANALYZE, BUFFERS)`, a consulta textual de jurisprudência passou
 de varredura paralela para `BitmapOr` (196,71 → 16,32 ms). A de doutrina fez a
