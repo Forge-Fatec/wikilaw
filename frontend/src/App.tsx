@@ -227,6 +227,7 @@ function GraficoDashboard({
   carregando,
   erro,
   horizontal = false,
+  temporal = false,
   selecionada = null,
   onSelecionar,
   onLimparSelecao,
@@ -236,6 +237,7 @@ function GraficoDashboard({
   carregando: boolean
   erro: string | null
   horizontal?: boolean
+  temporal?: boolean
   // Sem onSelecionar o gráfico é só de leitura: não filtra a lista.
   selecionada?: string | null
   onSelecionar?: (item: DistribuicaoItem) => void
@@ -273,6 +275,7 @@ function GraficoDashboard({
         <BarChartDistribuicao
           data={dados ?? []}
           horizontal={horizontal}
+          temporal={temporal}
           selecionada={selecionada}
           onSelecionar={onSelecionar}
         />
@@ -1257,6 +1260,7 @@ function App({
                 />
                 <GraficoDashboard
                   titulo="Evolução Temporal da Tese"
+                  temporal
                   dados={dashboard.dados?.evolucaoAnual}
                   carregando={dashboard.carregando}
                   erro={dashboard.erro}

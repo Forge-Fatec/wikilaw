@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { abrirEPesquisar, abrirFiltros } from './helpers/test-helper'
+import { abrirEPesquisar, abrirFiltros, clicarNaCategoriaDoGrafico } from './helpers/test-helper'
 
 function printStep(cenario: string, etapa: string): void {
   console.info(`[filtro-graficos][${cenario}] ${etapa}`)
@@ -83,51 +83,8 @@ function grafico(page: Page, titulo: string) {
   return page.locator('.chart-container').filter({ hasText: titulo })
 }
 
-// O gráfico de órgão julgador tem barras deitadas: as categorias ficam no eixo Y.
-const EIXO_DAS_CATEGORIAS: Record<string, 'x' | 'y'> = {
-  'Resultado dos recursos': 'x',
-  'Decisões por órgão julgador': 'y',
-}
-
-// Clica na faixa da categoria (posição do tick no eixo das categorias), no
-// meio da área do gráfico: o índice segue a ordem dos dados, mesmo de barras com zero.
 async function clicarNaBarra(page: Page, titulo: string, indice: number) {
-  const container = grafico(page, titulo)
-  const eixo = EIXO_DAS_CATEGORIAS[titulo]
-  const superficie = container.locator('svg.recharts-surface')
-  const tooltip = container.locator('.recharts-tooltip-wrapper')
-  let position = { x: 0, y: 0 }
-
-  // Rolar até o gráfico encaixa a busca na barra fixa, o que mexe no layout
-  // enquanto a página se acomoda: mede e passa o mouse de novo até o Recharts
-  // reconhecer a categoria (o tooltip aparecer é esse sinal).
-  await expect(async () => {
-    await container.evaluate(async (el) => {
-      el.scrollIntoView({ block: 'center' })
-      await new Promise((pronto) =>
-        requestAnimationFrame(() => requestAnimationFrame(pronto)),
-      )
-    })
-    const [svg, tick, area] = await Promise.all([
-      superficie.boundingBox(),
-      container
-        .locator(`.recharts-${eixo}Axis .recharts-cartesian-axis-tick-line`)
-        .nth(indice)
-        .boundingBox(),
-      container.locator('.recharts-cartesian-grid').boundingBox(),
-    ])
-    if (!svg || !tick || !area) throw new Error(`Gráfico "${titulo}" não renderizado`)
-    // Posição relativa ao SVG, que não muda quando a página rola.
-    const [x, y] =
-      eixo === 'x'
-        ? [tick.x + tick.width / 2, area.y + area.height / 2]
-        : [area.x + area.width / 2, tick.y + tick.height / 2]
-    position = { x: x - svg.x, y: y - svg.y }
-    await superficie.hover({ position, timeout: 3_000 })
-    await expect(tooltip).toBeVisible({ timeout: 1_500 })
-  }).toPass({ timeout: 20_000 })
-
-  await superficie.click({ position })
+  await clicarNaCategoriaDoGrafico(grafico(page, titulo), indice)
 }
 
 function titulosListados(page: Page) {
