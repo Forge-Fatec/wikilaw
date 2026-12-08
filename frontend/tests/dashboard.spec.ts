@@ -188,6 +188,8 @@ test.describe('dashboard integrado à pesquisa ativa', () => {
     await page.getByLabel('Jurisprudência').uncheck()
 
     printStep(cenario, 'Validando o dashboard vazio')
+    await expect(page.getByRole('region', { name: 'Indicadores da pesquisa' }).getByRole('status'))
+      .toHaveText('Ative o filtro Jurisprudência para ver as decisões analisadas.')
     await expect(valor(page, 'ADERÊNCIA')).toHaveText('—')
     await expect(indicador(page, 'ADERÊNCIA')).toContainText(
       'Nenhuma decisão com resultado identificado',
@@ -199,21 +201,56 @@ test.describe('dashboard integrado à pesquisa ativa', () => {
     expect(consultas.length).toBe(consultasAntes)
   })
 
-  test('mostra erro nos gráficos quando o dashboard falha', async ({ page }) => {
-    const cenario = 'falha do dashboard'
-
-    printStep(cenario, 'Configurando mock da API com falha')
+  test('mostra carregamento até a API confirmar que o recorte está vazio', async ({ page }) => {
     await mockarApi(page)
-    await page.route('**/api/dashboard*', (route) => route.fulfill({ status: 500 }))
+    const resposta = Promise.withResolvers<void>()
+    await page.route('**/api/dashboard*', async (route) => {
+      await resposta.promise
+      await route.fulfill({ json: dashboard(0, 0, 0, null) })
+    })
 
-    printStep(cenario, 'Abrindo o frontend e pesquisando')
     await abrirEPesquisar(page)
+    const indicadores = page.getByRole('region', { name: 'Indicadores da pesquisa' })
+    const merito = grafico(page, 'Resultado dos recursos')
 
-    printStep(cenario, 'Validando a mensagem de erro')
-    await expect(grafico(page, 'Resultado dos recursos')).toContainText(
+    try {
+      await expect(indicadores.getByRole('status')).toHaveText('Carregando indicadores...')
+      await expect(merito).toContainText('Carregando gráfico...')
+      await expect(indicadores.locator('.indicador-valor')).toHaveCount(0)
+    } finally {
+      resposta.resolve()
+    }
+
+    await expect(indicadores.getByRole('status')).toHaveText('Nenhuma decisão encontrada para os filtros atuais.')
+    await expect(valor(page, 'DECISÕES ANALISADAS')).toHaveText('0')
+    await expect(merito).toContainText('Nenhuma decisão na pesquisa atual.')
+  })
+
+  test('mostra erro e permite recarregar o dashboard sem refazer a pesquisa', async ({ page }) => {
+    await mockarApi(page)
+    const consultas: string[] = []
+    await page.route('**/api/dashboard*', (route) => {
+      consultas.push(route.request().url())
+      return consultas.length === 1
+        ? route.fulfill({ status: 500 })
+        : route.fulfill({ json: POR_TRIBUNAL[''] })
+    })
+
+    await abrirEPesquisar(page)
+    const indicadores = page.getByRole('region', { name: 'Indicadores da pesquisa' })
+
+    await expect(indicadores.getByRole('alert')).toHaveText(
       'Não foi possível carregar o dashboard da pesquisa.',
     )
+    await expect(indicadores.locator('.indicador-valor')).toHaveCount(0)
+    await expect(grafico(page, 'Resultado dos recursos')).toContainText('Gráfico indisponível.')
     await expect(page.getByText('2 documentos encontrados')).toBeVisible()
+
+    await indicadores.getByRole('button', { name: 'Tentar novamente' }).click()
+    await expect(indicadores.getByRole('alert')).toHaveCount(0)
+    await expect(valor(page, 'ADERÊNCIA')).toHaveText('50%')
+    await expect(grafico(page, 'Resultado dos recursos')).toContainText('Provido')
+    expect(consultas).toEqual([consultas[0], consultas[0]])
   })
 
     test('exibe o panorama geral do tribunal selecionado, sem o termo', async ({ page }) => {

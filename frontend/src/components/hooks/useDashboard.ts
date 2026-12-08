@@ -61,7 +61,7 @@ function urlDoRecorte(recorte: RecorteDashboard): string {
 }
 
 interface Resposta {
-  url: string
+  chaveTentativa: string
   dados: Dashboard | null
   erro: string | null
 }
@@ -146,10 +146,14 @@ export function useDashboard(recorte: RecorteDashboard | null) {
     idsDecisoes: recorte.idsDecisoes, resultado: recorte.resultado, orgaoJulgador: recorte.orgaoJulgador,
   }) : null
   const key = url && `${url}:${body ?? ''}`
+  const [tentativa, setTentativa] = useState(0)
+  // Uma nova tentativa invalida o erro local sem mudar a chave do cache compartilhado.
+  const chaveTentativa = key && `${key}:${tentativa}`
   const [resposta, setResposta] = useState<Resposta | null>(null)
+  const tentarNovamente = () => setTentativa((atual) => atual + 1)
 
   useEffect(() => {
-    if (!url || !key) return
+    if (!url || !key || !chaveTentativa) return
 
     // Recorte já consultado: a renderização usa o cache, sem ir ao back.
     if (emCache(key)) return
@@ -161,17 +165,17 @@ export function useDashboard(recorte: RecorteDashboard | null) {
       // Outro componente pode ter trazido este recorte durante a espera.
       const guardada = emCache(key)
       if (guardada) {
-        setResposta({ url: key, dados: guardada, erro: null })
+        setResposta({ chaveTentativa, dados: guardada, erro: null })
         return
       }
       const consulta = consultar(key, url, body)
       desistir = consulta.desistir
       consulta.promessa
         .then((dados) => {
-          if (ativo) setResposta({ url: key, dados, erro: null })
+          if (ativo) setResposta({ chaveTentativa, dados, erro: null })
         })
         .catch(() => {
-          if (ativo) setResposta({ url: key, dados: null, erro: ERRO_DASHBOARD })
+          if (ativo) setResposta({ chaveTentativa, dados: null, erro: ERRO_DASHBOARD })
         })
     }, ESPERA_DASHBOARD_MS)
 
@@ -180,16 +184,17 @@ export function useDashboard(recorte: RecorteDashboard | null) {
       clearTimeout(espera)
       desistir?.()
     }
-  }, [url, body, key])
+  }, [url, body, key, chaveTentativa])
 
-  if (!url) return { dados: DASHBOARD_VAZIO, carregando: false, erro: null }
+  if (!key) return { dados: DASHBOARD_VAZIO, carregando: false, erro: null, tentarNovamente }
 
   // Enquanto a resposta do recorte atual não chega, não reaproveita a anterior.
-  const atual = resposta?.url === key ? resposta : null
-  const guardada = atual ? null : emCache(key!)
+  const atual = resposta?.chaveTentativa === chaveTentativa ? resposta : null
+  const guardada = atual ? null : emCache(key)
   return {
     dados: atual?.dados ?? guardada,
     carregando: atual === null && guardada === null,
     erro: atual?.erro ?? null,
+    tentarNovamente,
   }
 }

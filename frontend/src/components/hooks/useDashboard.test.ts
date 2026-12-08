@@ -44,7 +44,7 @@ describe('useDashboard', () => {
     const { useDashboard, DASHBOARD_VAZIO, fetchMock } = await carregar()
     const { result } = renderHook(() => useDashboard(null))
     await esperar(1000)
-    expect(result.current).toEqual({ dados: DASHBOARD_VAZIO, carregando: false, erro: null })
+    expect(result.current).toMatchObject({ dados: DASHBOARD_VAZIO, carregando: false, erro: null })
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
@@ -59,7 +59,7 @@ describe('useDashboard', () => {
     await esperar(1)
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(String(fetchMock.mock.calls[0][0])).toBe('/api/dashboard?termo=dano+moral')
-    expect(result.current).toEqual({ dados: DADOS, carregando: false, erro: null })
+    expect(result.current).toMatchObject({ dados: DADOS, carregando: false, erro: null })
   })
 
   it('mudanças seguidas no recorte geram uma consulta só, a do último valor', async () => {
@@ -88,7 +88,7 @@ describe('useDashboard', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2)
 
     rerender(RECORTE)
-    expect(result.current).toEqual({ dados: DADOS, carregando: false, erro: null })
+    expect(result.current).toMatchObject({ dados: DADOS, carregando: false, erro: null })
     await esperar(1000)
     expect(fetchMock).toHaveBeenCalledTimes(2)
   })
@@ -125,7 +125,7 @@ describe('useDashboard', () => {
     await esperar(300)
 
     expect(fetchMock).toHaveBeenCalledTimes(1)
-    expect(b.result.current).toEqual({ dados: DADOS, carregando: false, erro: null })
+    expect(b.result.current).toMatchObject({ dados: DADOS, carregando: false, erro: null })
   })
 
   it('trocar o recorte cancela a consulta que ainda não respondeu', async () => {
@@ -167,7 +167,7 @@ describe('useDashboard', () => {
     fetchMock.mockResolvedValueOnce(new Response('{}', { status: 500 }))
     const primeiro = renderHook(() => useDashboard(RECORTE))
     await esperar(300)
-    expect(primeiro.result.current).toEqual({
+    expect(primeiro.result.current).toMatchObject({
       dados: null, carregando: false, erro: 'Não foi possível carregar o dashboard da pesquisa.',
     })
     primeiro.unmount()
@@ -176,6 +176,22 @@ describe('useDashboard', () => {
     await esperar(300)
     expect(fetchMock).toHaveBeenCalledTimes(2)
     expect(segundo.result.current.dados).toEqual(DADOS)
+  })
+
+  it('tenta novamente o mesmo recorte sem remontar o painel', async () => {
+    const { useDashboard, ESPERA_DASHBOARD_MS, fetchMock } = await carregar()
+    fetchMock.mockResolvedValueOnce(new Response('{}', { status: 500 }))
+    const { result } = renderHook(() => useDashboard(comData('2023-01-01')))
+    await esperar(ESPERA_DASHBOARD_MS)
+    expect(result.current.erro).toBeTruthy()
+
+    act(() => result.current.tentarNovamente())
+    expect(result.current).toMatchObject({ dados: null, carregando: true, erro: null })
+    await esperar(ESPERA_DASHBOARD_MS)
+
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(fetchMock.mock.calls[1][0]).toBe(fetchMock.mock.calls[0][0])
+    expect(result.current).toMatchObject({ dados: DADOS, carregando: false, erro: null })
   })
 
   it('com ids de decisões consulta /resultados por POST com a seleção dos gráficos', async () => {

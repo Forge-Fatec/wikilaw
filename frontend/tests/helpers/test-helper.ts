@@ -121,6 +121,7 @@ export async function clicarNaCategoriaDoGrafico(grafico: Locator, indice: numbe
   const superficie = grafico.locator('svg.recharts-surface')
   let position = { x: 0, y: 0 }
 
+  await aguardarRolagem(grafico.page())
   await expect(async () => {
     await grafico.evaluate(async (elemento) => {
       elemento.scrollIntoView({ block: 'center' })
@@ -138,8 +139,12 @@ export async function clicarNaCategoriaDoGrafico(grafico: Locator, indice: numbe
       ? [area.x + area.width / 2, tick.y + tick.height / 2]
       : [tick.x + tick.width / 2, area.y + area.height / 2]
     position = { x: x - svg.x, y: y - svg.y }
+    const rotulo = await grafico.locator('text[aria-label]').nth(indice).getAttribute('aria-label', { timeout: 3000 })
+    if (!rotulo) throw new Error('Categoria do gráfico sem rótulo')
     await superficie.hover({ position, timeout: 3000 })
-    await expect(grafico.locator('.recharts-tooltip-wrapper')).toBeVisible({ timeout: 1500 })
+    const tooltip = grafico.locator('.recharts-tooltip-wrapper')
+    await expect(tooltip).toBeVisible({ timeout: 1500 })
+    await expect(tooltip.locator('.recharts-tooltip-label')).toHaveText(rotulo, { timeout: 1500 })
   }).toPass({ timeout: 20_000 })
 
   await superficie.click({ position })
