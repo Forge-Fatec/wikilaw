@@ -137,9 +137,22 @@ indicadores ou uma lista de `{ categoria, quantidade }`.
   Nome vazio vira `Não informado`, e espaços repetidos são normalizados.
 - **Evolução anual:** anos em ordem cronológica; decisões sem data de
   julgamento ficam em `Sem data`, no fim.
-- O filtro de período usa a **data de julgamento**. A listagem da tela ainda
-  filtra no navegador pela data de publicação, então os números podem divergir
-  quando há período aplicado.
+- O filtro de período usa a **data de julgamento** tanto no dashboard quanto
+  para a jurisprudência da lista, inclusive na busca por similaridade. Decisões
+  sem essa data ficam de fora quando há um período. A ordenação por publicação
+  da lista continua independente do filtro.
+
+## Sincronização da pesquisa — SCRUM-300
+
+- O painel usa o termo e as fontes da pesquisa carregada. Limpar as fontes
+  reaplica a última consulta textual com todas as fontes. Na busca por
+  similaridade, reaproveita os candidatos já carregados.
+- Os indicadores e a evolução anual refletem todos os filtros ativos sobre
+  jurisprudência. Cada gráfico interativo ignora a própria seleção, mantendo
+  as opções de filtro visíveis, e respeita a seleção do outro gráfico.
+- Enquanto a pesquisa carrega ou o recorte muda, o painel aguarda a resposta
+  correspondente. Se a lista de decisões falhar, o painel sinaliza a falha
+  mesmo que precedentes ou doutrina ainda possam ser exibidos.
 
 ## Exemplos
 
