@@ -157,10 +157,10 @@ test.describe('SCRUM-300 — sincronização do dashboard', () => {
 
     await abrirEPesquisar(page)
     await expect(titulos(page)).toHaveText(['Precedente disponível'])
-    await expect(page.locator('.chart-error').first())
+    const painel = page.getByRole('region', { name: 'Indicadores da pesquisa' })
+    await expect(painel.getByRole('alert'))
       .toHaveText('Não foi possível carregar as decisões da pesquisa para montar o dashboard.')
-    await expect(page.getByRole('region', { name: 'Indicadores da pesquisa' })
-      .getByRole('button', { name: 'Tentar novamente' })).toHaveCount(0)
+    await expect(painel.getByRole('button', { name: 'Tentar novamente' })).toHaveCount(0)
     await expect(indicadores(page)).toHaveCount(0)
     expect(consultasDashboard).toBe(0)
   })
