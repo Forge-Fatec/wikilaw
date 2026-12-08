@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Response } from '@playwright/test'
-import { pesquisar } from './helpers/test-helper'
+import { clicarNaCategoriaDoGrafico, pesquisar } from './helpers/test-helper'
 
 const FRONTEND_URL = 'http://localhost:3000'
 const USUARIO = { login: 'Admin', senha: 'Admin 123' }
@@ -37,24 +37,7 @@ async function selecionarCategoria(page: Page, indice: number) {
   const grafico = page.locator('.chart-container').filter({
     has: page.getByRole('heading', { name: 'Resultado dos recursos', exact: true }),
   })
-  const superficie = grafico.locator('svg.recharts-surface')
-  let position = { x: 0, y: 0 }
-  await expect(async () => {
-    await grafico.evaluate(async el => {
-      el.scrollIntoView({ block: 'center' })
-      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-    })
-    const [svg, tick, area] = await Promise.all([
-      superficie.boundingBox(),
-      grafico.locator('.recharts-xAxis .recharts-cartesian-axis-tick-line').nth(indice).boundingBox(),
-      grafico.locator('.recharts-cartesian-grid').boundingBox(),
-    ])
-    if (!svg || !tick || !area) throw new Error('Gráfico de mérito ainda não está renderizado')
-    position = { x: tick.x + tick.width / 2 - svg.x, y: area.y + area.height / 2 - svg.y }
-    await superficie.hover({ position })
-    await expect(grafico.locator('.recharts-tooltip-wrapper')).toBeVisible({ timeout: 1500 })
-  }).toPass({ timeout: 15_000 })
-  await superficie.click({ position })
+  await clicarNaCategoriaDoGrafico(grafico, indice)
 }
 
 test('Sprint 2 — US11/US12: selecionar categoria atualiza dashboard e resultados; remover restaura a pesquisa', async ({ page }) => {
