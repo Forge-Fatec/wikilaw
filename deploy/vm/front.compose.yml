@@ -1,0 +1,10 @@
+services:
+  frontend:
+    image: ${FRONTEND_IMAGE:?Informe a imagem do frontend}
+    restart: unless-stopped
+    mem_limit: ${FRONTEND_MEMORY:-32m}
+    cpus: ${FRONTEND_CPUS:-0.5}
+    ports:
+      - "${FRONTEND_BIND:-127.0.0.1}:${FRONTEND_PORT:-3000}:80"
+    extra_hosts:
+      - "backend:${BACKEND_PRIVATE_IP:?Informe o IP privado do backend}"
