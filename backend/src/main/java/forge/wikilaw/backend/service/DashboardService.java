@@ -7,7 +7,8 @@ import forge.wikilaw.backend.dto.DashboardResponse.Indicadores;
 import forge.wikilaw.backend.entity.DecisaoJudicial;
 import forge.wikilaw.backend.repository.TribunalRepository;
 import jakarta.persistence.EntityManager;
-import java.time.LocalDate;
+import jakarta.persistence.criteria.Expression;
+import jakarta.persistence.criteria.LocalDateField;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -63,7 +64,7 @@ public class DashboardService {
                 new DashboardFiltro(null,null,null,null,null,resultado,orgaoJulgador));
     }
 
-    private DashboardResponse resumir(List<Decisao> decisoes, DashboardFiltro filtro) {
+    private DashboardResponse resumir(List<Grupo> decisoes, DashboardFiltro filtro) {
         var selecao = Selecao.de(filtro);
         var selecionadas = selecao.aplicar(decisoes);
         return new DashboardResponse(
@@ -94,8 +95,14 @@ public class DashboardService {
         return evolucaoAnual(Selecao.de(filtro).aplicar(carregar(filtro)));
     }
 
-    /** Só as colunas agregadas: carregar a entidade traria ementa e inteiro teor. */
-    private record Decisao(String orgaoJulgador, String decisao, Long idTribunal, LocalDate dataJulgamento) {
+    /**
+     * Decisões do recorte agrupadas pelas quatro dimensões dos gráficos, com a
+     * quantidade de cada combinação. O banco faz a contagem (GROUP BY) e só os
+     * totais chegam à aplicação; as seleções e rankings abaixo trabalham sobre
+     * esses grupos, sem percorrer decisão por decisão.
+     */
+    private record Grupo(
+            ResultadoDecisao resultado, String orgaoJulgador, Long idTribunal, Integer ano, long quantidade) {
     }
 
     /**
@@ -116,7 +123,7 @@ public class DashboardService {
             return new Selecao(resultado, null);
         }
 
-        List<Decisao> aplicar(List<Decisao> decisoes) {
+        List<Grupo> aplicar(List<Grupo> decisoes) {
             if (resultado == null && orgaoJulgador == null) {
                 return decisoes;
             }
@@ -124,7 +131,7 @@ public class DashboardService {
             var orgaoSelecionado = orgaoJulgador == null ? null : nomeOuNaoInformado(orgaoJulgador);
             return decisoes.stream()
                     .filter(decisao -> resultadoSelecionado == null
-                            || resultadoSelecionado.equals(Optional.of(ResultadoDecisao.classificar(decisao.decisao()))))
+                            || resultadoSelecionado.equals(Optional.of(decisao.resultado())))
                     .filter(decisao -> orgaoSelecionado == null
                             || orgaoSelecionado.equals(nomeOuNaoInformado(decisao.orgaoJulgador())))
                     .toList();
@@ -135,43 +142,44 @@ public class DashboardService {
         }
     }
 
-    private List<Decisao> carregar(DashboardFiltro filtro) {
+    private List<Grupo> carregar(DashboardFiltro filtro) {
         return jurisprudencia.recorte(
                         filtro.termo(), filtro.fonte(), filtro.tribunal(), filtro.dataDe(), filtro.dataAte())
                 .map(this::consultar)
                 .orElse(List.of());
     }
 
-    private List<Decisao> consultar(Specification<DecisaoJudicial> recorte) {
+    private List<Grupo> consultar(Specification<DecisaoJudicial> recorte) {
         var criteriaBuilder = entityManager.getCriteriaBuilder();
         var query = criteriaBuilder.createTupleQuery();
         var root = query.from(DecisaoJudicial.class);
-        query.multiselect(
-                        root.get("orgaoJulgador"),
-                        root.get("decisao"),
-                        root.get("idTribunal"),
-                        root.get("dataJulgamento"))
-                .where(recorte.toPredicate(root, query, criteriaBuilder));
+        Expression<ResultadoDecisao> resultado = root.get("resultado");
+        Expression<String> orgaoJulgador = root.get("orgaoJulgador");
+        Expression<Long> idTribunal = root.get("idTribunal");
+        Expression<Integer> ano = criteriaBuilder.extract(LocalDateField.YEAR, root.get("dataJulgamento"));
+        query.multiselect(resultado, orgaoJulgador, idTribunal, ano, criteriaBuilder.count(root))
+                .where(recorte.toPredicate(root, query, criteriaBuilder))
+                .groupBy(resultado, orgaoJulgador, idTribunal, ano);
         return entityManager.createQuery(query).getResultList().stream()
-                .map(tupla -> new Decisao(
-                        tupla.get(0, String.class),
+                .map(tupla -> new Grupo(
+                        tupla.get(0, ResultadoDecisao.class),
                         tupla.get(1, String.class),
                         tupla.get(2, Long.class),
-                        tupla.get(3, LocalDate.class)))
+                        tupla.get(3, Integer.class),
+                        tupla.get(4, Long.class)))
                 .toList();
     }
 
-    private Map<ResultadoDecisao, Long> contarPorResultado(List<Decisao> decisoes) {
+    private Map<ResultadoDecisao, Long> contarPorResultado(List<Grupo> decisoes) {
         Map<ResultadoDecisao, Long> porResultado = new EnumMap<>(ResultadoDecisao.class);
         Arrays.stream(ResultadoDecisao.values()).forEach(resultado -> porResultado.put(resultado, 0L));
-        decisoes.forEach(decisao ->
-                porResultado.merge(ResultadoDecisao.classificar(decisao.decisao()), 1L, Long::sum));
+        decisoes.forEach(grupo -> porResultado.merge(grupo.resultado(), grupo.quantidade(), Long::sum));
         return porResultado;
     }
 
-    private Indicadores indicadores(List<Decisao> decisoes) {
+    private Indicadores indicadores(List<Grupo> decisoes) {
         var porResultado = contarPorResultado(decisoes);
-        long total = decisoes.size();
+        long total = decisoes.stream().mapToLong(Grupo::quantidade).sum();
         long classificadas = total - porResultado.get(ResultadoDecisao.INDEFINIDO);
         long favoraveis = porResultado.get(ResultadoDecisao.PROVIDO) + porResultado.get(ResultadoDecisao.PARCIAL);
         Integer aderencia = classificadas == 0
@@ -181,31 +189,31 @@ public class DashboardService {
     }
 
     // Sempre as quatro categorias, na mesma ordem, para o gráfico não mudar de forma.
-    private List<DistribuicaoItem> distribuicaoMerito(List<Decisao> decisoes) {
+    private List<DistribuicaoItem> distribuicaoMerito(List<Grupo> decisoes) {
         return contarPorResultado(decisoes).entrySet().stream()
                 .map(item -> new DistribuicaoItem(item.getKey().rotulo(), item.getValue()))
                 .toList();
     }
 
-    private List<DistribuicaoItem> distribuicaoCamaraTurma(List<Decisao> decisoes) {
+    private List<DistribuicaoItem> distribuicaoCamaraTurma(List<Grupo> decisoes) {
         return ranking(decisoes, decisao -> nomeOuNaoInformado(decisao.orgaoJulgador()));
     }
 
-    private List<DistribuicaoItem> distribuicaoTribunal(List<Decisao> decisoes) {
+    private List<DistribuicaoItem> distribuicaoTribunal(List<Grupo> decisoes) {
         Map<Long, String> siglas = new HashMap<>();
         tribunais.findAll().forEach(tribunal -> siglas.put(tribunal.getId(), tribunal.getSigla()));
         return ranking(decisoes, decisao -> nomeOuNaoInformado(siglas.get(decisao.idTribunal())));
     }
 
     // Ordem cronológica, com as decisões sem data de julgamento no fim.
-    private List<DistribuicaoItem> evolucaoAnual(List<Decisao> decisoes) {
+    private List<DistribuicaoItem> evolucaoAnual(List<Grupo> decisoes) {
         Map<Integer, Long> porAno = new TreeMap<>();
         long semData = 0;
-        for (Decisao decisao : decisoes) {
-            if (decisao.dataJulgamento() == null) {
-                semData++;
+        for (Grupo grupo : decisoes) {
+            if (grupo.ano() == null) {
+                semData += grupo.quantidade();
             } else {
-                porAno.merge(decisao.dataJulgamento().getYear(), 1L, Long::sum);
+                porAno.merge(grupo.ano(), grupo.quantidade(), Long::sum);
             }
         }
 
@@ -226,9 +234,9 @@ public class DashboardService {
 
     // As categorias com mais decisões aparecem nominalmente; o restante vira
     // "Outros" para o eixo do gráfico continuar legível.
-    private List<DistribuicaoItem> ranking(List<Decisao> decisoes, Function<Decisao, String> categoria) {
+    private List<DistribuicaoItem> ranking(List<Grupo> decisoes, Function<Grupo, String> categoria) {
         var ordenados = decisoes.stream()
-                .collect(Collectors.groupingBy(categoria, Collectors.counting()))
+                .collect(Collectors.groupingBy(categoria, Collectors.summingLong(Grupo::quantidade)))
                 .entrySet().stream()
                 .sorted(Map.Entry.<String, Long>comparingByValue(Comparator.reverseOrder())
                         .thenComparing(Map.Entry.comparingByKey()))
