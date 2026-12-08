@@ -88,7 +88,9 @@ test('CA01 e CA03: gera o PDF da pesquisa e disponibiliza o download', async ({ 
   expect(downloadedPdf).toEqual(PDF)
   expect(payload?.resultados.map((row) => row.id)).toEqual([12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1])
   expect(payload?.termo).toBe('negativação indevida')
-  await expect(page.getByRole('status')).toHaveText('PDF gerado. O download foi iniciado.')
+  await expect(page.getByRole('main').getByRole('status').filter({
+    hasText: 'PDF gerado. O download foi iniciado.',
+  })).toBeVisible()
   await screenshot(page, testInfo, 'ca03-download-disponibilizado')
 })
 
@@ -145,7 +147,8 @@ test('CA03: mostra o processamento e impede pedidos duplicados até liberar o ar
   await openExport(page)
   await confirmExport(page)
   await expect(page.getByRole('button', { name: 'Gerando PDF...' })).toBeDisabled()
-  await expect(page.getByRole('status')).toHaveText('Gerando seu relatório. O download começará automaticamente.')
+  await expect(page.getByRole('dialog', { name: 'Exportar resultados em PDF' }).getByRole('status'))
+    .toHaveText('Gerando seu relatório. O download começará automaticamente.')
   await expect.poll(() => requests).toBe(1)
   await screenshot(page, testInfo, 'ca03-processamento-do-pdf')
   const download = page.waitForEvent('download')
