@@ -1,11 +1,11 @@
 import { BarChartDistribuicao } from './charts/BarChartDistribuicao'
+import { IndicadoresDashboard } from './IndicadoresDashboard'
 import { usePanoramaTribunal } from './hooks/usePanoramaTribunal'
 
 // Panorama geral do tribunal selecionado nos filtros: todas as decisões dele,
 // sem o termo da pesquisa, para comparar o caso com o comportamento do tribunal.
 export function PanoramaTribunal({ tribunal }: { tribunal: string | null }) {
-  const { dados, carregando, erro } = usePanoramaTribunal(tribunal)
-  const indicadores = dados?.indicadores
+  const { dados, carregando, erro, tentarNovamente } = usePanoramaTribunal(tribunal)
   const merito = dados?.distribuicaoMerito ?? []
   const vazio = !merito.some((item) => item.quantidade > 0)
 
@@ -23,27 +23,15 @@ export function PanoramaTribunal({ tribunal }: { tribunal: string | null }) {
         )}
       </header>
 
-      {tribunal && indicadores && (
-        <section className="indicadores" aria-label="Indicadores do tribunal">
-          <div className="indicador">
-            <span className="indicador-label">ADERÊNCIA</span>
-            <strong className="indicador-valor">
-              {indicadores.aderencia === null ? '—' : `${indicadores.aderencia}%`}
-            </strong>
-            <span className="indicador-detalhe">
-              {indicadores.classificadas
-                ? `${indicadores.favoraveis} de ${indicadores.classificadas} decisões favoráveis ao recurso`
-                : 'Nenhuma decisão com resultado identificado'}
-            </span>
-          </div>
-          <div className="indicador">
-            <span className="indicador-label">DECISÕES ANALISADAS</span>
-            <strong className="indicador-valor">{indicadores.totalDecisoes}</strong>
-            <span className="indicador-detalhe">
-              {indicadores.classificadas} com resultado identificado
-            </span>
-          </div>
-        </section>
+      {tribunal && (
+        <IndicadoresDashboard
+          rotulo="Indicadores do tribunal"
+          indicadores={dados?.indicadores}
+          carregando={carregando}
+          erro={erro && 'Não foi possível carregar o panorama do tribunal.'}
+          mensagemVazio="Nenhuma decisão encontrada neste tribunal."
+          onTentarNovamente={tentarNovamente}
+        />
       )}
 
       {tribunal && (
@@ -52,9 +40,9 @@ export function PanoramaTribunal({ tribunal }: { tribunal: string | null }) {
           {carregando ? (
             <p className="chart-loading">Carregando gráfico...</p>
           ) : erro ? (
-            <p className="chart-error">{erro}</p>
+            <p className="chart-error">Gráfico indisponível.</p>
           ) : vazio ? (
-            <p className="chart-loading">Nenhuma decisão neste tribunal.</p>
+            <p className="chart-empty">Nenhuma decisão neste tribunal.</p>
           ) : (
             <BarChartDistribuicao data={merito} />
           )}

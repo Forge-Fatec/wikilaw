@@ -10,6 +10,18 @@ busca.
 Só jurisprudência entra nas agregações: em precedentes o campo `decisao` traz a
 tese firmada, não o resultado do recurso; doutrina não tem decisão.
 
+## Estados do dashboard — SCRUM-299
+
+- **Carregando (SCRUM-311):** indicadores e gráficos informam que a consulta
+  está em andamento. Os valores aguardam a resposta do recorte atual.
+- **Sem decisões (SCRUM-312):** o painel explica o recorte vazio e mostra zero
+  decisões analisadas. A aderência aparece como `—` quando não pode ser calculada.
+- **Erro (SCRUM-313):** o painel informa a falha. Se a consulta do dashboard
+  falhar, **Tentar novamente** recarrega o mesmo recorte e mantém os resultados
+  da pesquisa na tela.
+
+Os cenários são cobertos por `npm run test:e2e -- dashboard.spec.ts` no `frontend`.
+
 ## Critérios de aceitação — SCRUM-193
 
 - **CA01 — Indicadores principais:** DADO que a pesquisa possui decisões, QUANDO o
@@ -29,6 +41,14 @@ tese firmada, não o resultado do recurso; doutrina não tem decisão.
 - **CA05 — Pesquisa ativa:** DADO que o usuário pesquisou um termo ou aplicou
   filtros, QUANDO visualizar o dashboard, ENTÃO os indicadores e gráficos
   refletirão o recorte ativo da pesquisa.
+
+## Visualização dos gráficos — SCRUM-298
+
+Os gráficos usam a legenda **Decisões judiciais** para identificar a série.
+Os rótulos longos podem quebrar linha, com a categoria completa disponível
+no tooltip. O gráfico de resultados usa barras horizontais nos cartões mais
+estreitos, e a evolução anual mantém os anos no eixo horizontal, espaçando
+as marcas para evitar sobreposição. O tooltip exibe a contagem exata.
 
 ## Endpoints
 
@@ -105,6 +125,9 @@ indicadores ou uma lista de `{ categoria, quantidade }`.
   Parcialmente provido, Desprovido ou Não identificado
   (`ResultadoDecisao`). Expressões negativas são verificadas primeiro, porque
   "desprovido" e "improcedente" contêm "provido" e "procedente".
+  A classificação fica gravada na coluna `decisao_judicial.resultado`
+  (migration `V16__resultado_decisao`) e é refeita pela entidade sempre que a
+  decisão é salva.
 - **Aderência:** favoráveis (provido + parcialmente provido) sobre as decisões
   classificadas, de 0 a 100. É `null` quando nenhuma decisão foi classificada.
 - **Distribuição de mérito:** sempre as quatro categorias, na mesma ordem,
@@ -114,9 +137,22 @@ indicadores ou uma lista de `{ categoria, quantidade }`.
   Nome vazio vira `Não informado`, e espaços repetidos são normalizados.
 - **Evolução anual:** anos em ordem cronológica; decisões sem data de
   julgamento ficam em `Sem data`, no fim.
-- O filtro de período usa a **data de julgamento**. A listagem da tela ainda
-  filtra no navegador pela data de publicação, então os números podem divergir
-  quando há período aplicado.
+- O filtro de período usa a **data de julgamento** tanto no dashboard quanto
+  para a jurisprudência da lista, inclusive na busca por similaridade. Decisões
+  sem essa data ficam de fora quando há um período. A ordenação por publicação
+  da lista continua independente do filtro.
+
+## Sincronização da pesquisa — SCRUM-300
+
+- O painel usa o termo e as fontes da pesquisa carregada. Limpar as fontes
+  reaplica a última consulta textual com todas as fontes. Na busca por
+  similaridade, reaproveita os candidatos já carregados.
+- Os indicadores e a evolução anual refletem todos os filtros ativos sobre
+  jurisprudência. Cada gráfico interativo ignora a própria seleção, mantendo
+  as opções de filtro visíveis, e respeita a seleção do outro gráfico.
+- Enquanto a pesquisa carrega ou o recorte muda, o painel aguarda a resposta
+  correspondente. Se a lista de decisões falhar, o painel sinaliza a falha
+  mesmo que precedentes ou doutrina ainda possam ser exibidos.
 
 ## Exemplos
 
@@ -126,3 +162,67 @@ Invoke-RestMethod "$base/api/dashboard?termo=dano%20moral"
 Invoke-RestMethod "$base/api/dashboard/distribuicao-tribunal?dataDe=2025-01-01"
 Invoke-RestMethod "$base/api/dashboard/evolucao-anual?fonte=TJDFT"
 ```
+
+## Desempenho — SCRUM-302
+
+### Back-end (SCRUM-320)
+
+O dashboard agrega no banco: uma consulta com `GROUP BY` por resultado, órgão
+julgador, tribunal e ano devolve só as contagens, e o Java monta os gráficos a
+partir desses grupos. Antes, cada consulta trazia todas as decisões do recorte,
+com o texto da decisão, e aplicava as expressões de `ResultadoDecisao` linha
+a linha. Para isso o resultado passou a ser gravado em
+`decisao_judicial.resultado`:
+
+- a migration Java `V16__resultado_decisao` cria a coluna, classifica as
+  decisões existentes em lotes de 1.000 usando o mesmo `ResultadoDecisao` da
+  aplicação e depois torna a coluna obrigatória;
+- novas decisões e decisões alteradas são classificadas pela entidade
+  (`@PrePersist`/`@PreUpdate`), então a coluna não tem setter.
+
+### Front-end (SCRUM-321)
+
+`useDashboard` evita consultas repetidas:
+
+- **Espera de 250 ms** antes de consultar: várias mudanças seguidas no filtro
+  geram uma consulta só, a do último valor.
+- **Respostas guardadas** por 5 minutos, até 30 recortes: voltar a um recorte
+  já visto (tirar e recolocar um filtro, remover um chip) não consulta de novo.
+- **Consultas iguais em andamento são compartilhadas** e a consulta que ficou
+  para trás é **cancelada** (`AbortController`) quando o recorte muda.
+
+### Medições (SCRUM-322)
+
+Banco local PostgreSQL 16 com 200.000 decisões sintéticas
+(`backend/benchmark/dashboard-seed.sql`), `GET /api/dashboard` medido com
+`backend/benchmark/dashboard-bench.sh`, mediana de 10 chamadas após uma de
+aquecimento. As respostas antes e depois foram comparadas e são idênticas.
+
+| Recorte | Decisões | Antes | Depois |
+|---|---:|---:|---:|
+| Sem termo (acervo inteiro) | 200.000 | 10.040 ms | 136 ms |
+| Termo "consumidor" | 40.000 | 2.687 ms | 515 ms |
+| Termo + tribunal TJSP | 8.248 | 565 ms | 143 ms |
+| Termo + período 2020–2022 | 10.950 | 748 ms | 174 ms |
+| Sem termo + clique em "Provido" | 43.478 | 15.947 ms | 136 ms |
+
+Numa sessão típica de filtros (ajustar as datas de início e fim, tirar e
+recolocar cada uma), o front-end fez **12** consultas ao dashboard antes e
+**4** depois.
+
+A migration V16 levou 10,4 s para classificar as 200.000 decisões; roda uma vez
+só, na subida do back-end. Com termo de busca, o tempo restante vem
+principalmente do `lower(campo) LIKE` sobre o texto; índices `pg_trgm` seriam o
+próximo passo, fora do escopo desta história.
+
+### Como repetir
+
+```bash
+# banco local com as migrations aplicadas (suba o back-end uma vez antes)
+psql -h localhost -U wikilaw -d wikilaw -v quantidade=200000 -f backend/benchmark/dashboard-seed.sql
+SENHA='senha-do-admin' backend/benchmark/dashboard-bench.sh
+# para limpar a massa
+psql -h localhost -U wikilaw -d wikilaw -c "delete from decisao_judicial where identificador_externo like 'bench-%'"
+```
+
+Não rode o seed em produção nem no banco compartilhado.
