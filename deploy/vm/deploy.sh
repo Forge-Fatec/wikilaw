@@ -30,6 +30,13 @@ done
 compose=(docker compose --project-name "wikilaw-$role" --env-file .env -f "$role.compose.yml")
 case "$phase" in
   pull)
+    if [[ -n "${GHCR_TOKEN:-}" ]]; then
+      export DOCKER_CONFIG
+      DOCKER_CONFIG=$(mktemp -d)
+      trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
+      printf '%s\n' "$GHCR_TOKEN" | docker login ghcr.io --username "${GHCR_USERNAME:?}" --password-stdin
+      unset GHCR_TOKEN
+    fi
     "${compose[@]}" config --quiet
     "${compose[@]}" pull "${services[@]}"
     ;;

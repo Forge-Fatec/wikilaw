@@ -34,8 +34,10 @@ publica as imagens dessa branch depois do CI. O job de atualização das VMs
    HTTPS local, use o padrão `FRONTEND_BIND=127.0.0.1` e `FRONTEND_PORT=3000`
    ou ajuste esses valores para o endereço e a porta da implantação.
 3. Nas VMs de aplicação, instale Docker Compose v2 e curl. O usuário de deploy
-   precisa executar Docker e gravar o log na pasta de deploy. Para pacotes privados,
-   autentique esse usuário no GHCR com credencial de leitura. Os limites de
+   precisa executar Docker e gravar o log na pasta de deploy. No GitHub Actions,
+   o job usa um token temporário de leitura para baixar as imagens privadas.
+   Para releases manuais fora do Actions, autentique o usuário de deploy no GHCR
+   com uma credencial de leitura. Os limites de
    memória e CPU dos containers podem ser ajustados no `.env` por serviço com
    as variáveis `FRONTEND_MEMORY`, `FRONTEND_CPUS`, `BACKEND_MEMORY`,
    `BACKEND_CPUS`, `EMBEDDINGS_MEMORY` e `EMBEDDINGS_CPUS`.
