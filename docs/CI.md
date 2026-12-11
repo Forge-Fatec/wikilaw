@@ -32,10 +32,11 @@ Um PR só é aprovado com todos os checks verdes. Isso faz do CI parte da **Defi
 | Ferramenta de CI | GitHub Actions (`.github/workflows/ci.yml`) |
 | Gatilhos | push em `main`/`develop`, todo `pull_request`, execução manual (`workflow_dispatch`) |
 | Máquina | Runners Linux hospedados pelo GitHub (`ubuntu-24.04` em todos os jobs) |
-| Jobs | 5 definidos; 7 checks no PR (o Playwright vira 3 pela matriz de navegadores) |
+| Jobs | 6 definidos; 8 checks no PR (o Playwright vira 3 pela matriz de navegadores; o `CI passed` resume todos) |
+| Merge protegido | Ruleset em `main` e `develop`: PR com 1 aprovação, branch atualizada e o check `CI passed` verde |
 | Serviço de embeddings | Python 3.12 + pytest: testes de contrato sem baixar o modelo |
 | Backend | Java 25 + Maven: `./mvnw --batch-mode verify` (75 classes de teste) |
-| Frontend | Node 22: `npm ci`, `npm run lint`, `npm run build` |
+| Frontend | Node 22: `npm ci`, `npm run lint`, `npm run test:unit` (Vitest), `npm run build` |
 | Interface | Playwright em Chromium, Firefox e WebKit (14 arquivos `.spec.ts`), na imagem oficial do Playwright |
 | Empacotamento | `docker compose build backend frontend` |
 | Qualidade estática | SonarQube, executado localmente (fora do CI) |
@@ -83,7 +84,7 @@ O ciclo DevOps costuma ser desenhado como um infinito: **Plan → Code → Build
 | Job | Conjunto de etapas que roda numa máquina própria | `embedding-service-tests`, `backend-tests`, `frontend-checks`, `playwright-tests`, `docker-build` |
 | Step | Um comando ou ação dentro de um job | `npm run lint`, `actions/checkout@v4` |
 | Runner | Máquina que executa o job | Ubuntu hospedado pelo GitHub |
-| Check | Resultado de um job exibido no PR (verde ou vermelho) | 7 checks no PR |
+| Check | Resultado de um job exibido no PR (verde ou vermelho) | 8 checks no PR |
 
 ### 2.5 Princípios de CI e como o projeto atende
 
@@ -109,7 +110,8 @@ O fluxo de trabalho liga cada história do Jira a uma branch e a um PR validado 
 3. Ele faz commits pequenos (Conventional Commits: `feat:`, `fix:`, `test:`, `docs:`, `ci:`) e envia com `git push`.
 4. Ele abre um PR. O pipeline roda automaticamente.
 5. Se algum check falhar, ele corrige e faz novo push; o pipeline roda de novo e a execução antiga é cancelada.
-6. Com todos os checks verdes e revisão de código aprovada, o PR é mesclado em `develop`.
+6. Com todos os checks verdes e revisão de código aprovada, o PR é mesclado em `develop`. O GitHub **impede** o merge antes disso: o ruleset da branch exige o check `CI passed` e 1 aprovação (ver a [seção 4.12](#412-checks-obrigatórios-e-regras-da-branch)).
+
 7. No fim da sprint, `develop` é mesclado em `main` por PR (a `main` não aceita push direto). O push em `main` roda o pipeline mais uma vez.
 
 > **Definition of Done:** código revisado + todos os checks do CI verdes + critérios de aceite da história atendidos.
@@ -141,7 +143,7 @@ flowchart TD
     subgraph paralelo [Em paralelo, uma máquina por job]
         P1[Embedding service<br/>contract tests]
         P2[Backend unit tests<br/>./mvnw verify]
-        P3[Frontend checks<br/>npm ci · lint · build]
+        P3[Frontend checks<br/>npm ci · lint · Vitest · build]
         P4[Playwright ×3<br/>chromium · firefox · webkit]
     end
     P1 & P2 & P3 & P4 --> N{Algum job falhou?}
@@ -260,11 +262,13 @@ frontend-checks:
       with: { node-version: "22", cache: npm, cache-dependency-path: frontend/package-lock.json }
     - run: npm ci
     - run: npm run lint
+    - run: npm run test:unit
     - run: npm run build
 ```
 
 - `npm ci` faz uma instalação limpa e exata, seguindo o `package-lock.json`. Ao contrário do `npm install`, ele nunca altera o lock e falha se o lock estiver fora de sincronia com o `package.json`.
 - `npm run lint` roda o ESLint (análise estática): encontra código fora do padrão, variáveis sem uso e uso incorreto de hooks do React, sem executar o código.
+- `npm run test:unit` roda os testes unitários do frontend com o **Vitest** (`vitest run`, arquivos `src/**/*.test.ts`): testam funções e hooks isolados, como o `useDashboard`, sem abrir navegador. Passou a rodar no CI na SCRUM-305; antes, os testes existiam mas o pipeline não os executava.
 - `npm run build` roda `tsc -b && vite build`: o TypeScript checa todos os tipos e o Vite gera o bundle de produção em `dist/`.
 
 ### 4.6 Job 4: Playwright (matriz de navegadores)
@@ -323,7 +327,7 @@ docker-build:
 - **`POSTGRES_PASSWORD`**: o compose declara essa variável como obrigatória (`${POSTGRES_PASSWORD:?...}`). Sem ela, a validação falha. No CI é usada uma senha descartável, que não é a de produção. As chaves de API (DataJud, Gemini) são opcionais no compose e ficam vazias.
 - **`docker compose build backend frontend`** gera as duas imagens a partir dos Dockerfiles. O pipeline não sobe os containers nem publica as imagens. A imagem do serviço de embeddings não é construída no CI.
 
-### 4.8 Os 7 checks no PR
+### 4.8 Os 8 checks no PR
 
 O nome de cada check segue o formato **Workflow / Job (evento)**, por exemplo `CI / Backend unit tests (pull_request)`. O GitHub lista os checks em ordem alfabética, não na ordem de execução.
 
@@ -331,11 +335,12 @@ O nome de cada check segue o formato **Workflow / Job (evento)**, por exemplo `C
 | --- | --- | --- |
 | Embedding service contract tests | O serviço de embeddings respeita o contrato e os limites? | Rota, formato da resposta ou validação de entrada quebrados |
 | Backend unit tests | O backend compila e as regras de negócio funcionam? | Teste JUnit quebrado, erro de compilação, query inválida |
-| Frontend checks | O frontend segue o padrão, tem tipos corretos e gera build? | Erro de lint, erro de tipo, build de produção quebrado |
+| Frontend checks | O frontend segue o padrão, a lógica funciona, tem tipos corretos e gera build? | Erro de lint, teste unitário (Vitest) quebrado, erro de tipo, build de produção quebrado |
 | Playwright (chromium) | A interface funciona no Chrome/Edge? | Tela ou fluxo quebrado nesse navegador |
 | Playwright (firefox) | A interface funciona no Firefox? | Idem, no Firefox |
 | Playwright (webkit) | A interface funciona no Safari? | Idem, no motor do Safari |
 | Build Docker images | A aplicação pode ser empacotada para entrega? | Dockerfile ou compose inválido, dependência que não instala |
+| CI passed | Todos os jobs acima terminaram com sucesso? | Algum job falhou, foi cancelado ou pulado. É o check **obrigatório** para o merge |
 
 ### 4.9 O que acontece dentro de cada job
 
@@ -350,7 +355,7 @@ flowchart TB
         B1[Checkout] --> B2[Setup Java<br/>cache Maven] --> B3[./mvnw verify<br/>compila · JUnit · .jar] --> B4[Upload dos relatórios<br/>mesmo com falha]
     end
     subgraph F [Frontend · Node 22]
-        F1[Checkout] --> F2[Setup Node<br/>cache npm] --> F3[npm ci] --> F4[npm run lint] --> F5[npm run build<br/>tsc + vite]
+        F1[Checkout] --> F2[Setup Node<br/>cache npm] --> F3[npm ci] --> F4[npm run lint] --> F6[npm run test:unit<br/>Vitest] --> F5[npm run build<br/>tsc + vite]
     end
     subgraph P [Playwright ×3 · imagem oficial]
         P1[Checkout + Setup Node] --> P2[npm ci] --> P3["npm run test:e2e<br/>só o projeto do navegador"] --> P4[Upload do relatório<br/>mesmo com falha]
@@ -386,11 +391,46 @@ flowchart TD
 | --- | --- |
 | Embedding service contract tests | Log do step *Test service without downloading model weights*: o pytest mostra o teste, a linha e o valor esperado |
 | Backend unit tests | Log do step *Run backend tests* (resumo `Tests run / Failures / Errors` e o `[ERROR]` de cada teste) e o artefato `backend-test-reports` |
-| Frontend checks | Log do step *Lint frontend* (arquivo, linha e regra do ESLint) ou *Build frontend* (arquivo, linha e código do erro `TS`) |
+| Frontend checks | Log do step *Lint frontend* (arquivo, linha e regra do ESLint), *Run frontend unit tests* (teste do Vitest, valor esperado e recebido) ou *Build frontend* (arquivo, linha e código do erro `TS`) |
 | Playwright (navegador) | Log do step *Run Playwright tests* e o artefato `playwright-report-<navegador>`, com screenshot, vídeo e trace |
 | Build Docker images | Log do step *Validate Compose configuration* ou *Build application images* |
 
 Para chegar lá: no PR, **Details** ao lado do check vermelho; os artefatos ficam no fim da página da execução (**Summary → Artifacts**).
+
+### 4.12 Checks obrigatórios e regras da branch
+
+O CI só protege o projeto se o GitHub **impedir** o merge de um PR vermelho. Isso é feito por *rulesets* (regras de branch). No repositório existem dois, com as mesmas regras: **"develop"** (só a `develop`) e **"block main pushes"** (só a `main`). O check `CI passed` passou a ser obrigatório nos dois em 11/12/2026 (SCRUM-305).
+
+```yaml
+ci-passed:
+  name: CI passed
+  runs-on: ubuntu-24.04
+  if: ${{ always() }}
+  needs: [embedding-service-tests, backend-tests, frontend-checks, playwright-tests, docker-build]
+  steps:
+    - name: Fail unless every job succeeded
+      if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') }}
+      run: exit 1
+    - name: All jobs succeeded
+      run: echo "All CI jobs succeeded."
+```
+
+- **Por que um check só:** o ruleset exige apenas `CI passed`. Ele espera todos os jobs (`needs`) e só fica verde se **todos** tiverem sucesso. Listar os 7 checks no ruleset também funcionaria, mas qualquer job renomeado ou novo navegador exigiria mudar a configuração do GitHub; com o check único, basta incluir o job no `needs`.
+- **`if: always()`:** o job roda mesmo quando um job anterior falhou. Sem isso ele seria pulado, e o GitHub trata um check obrigatório pulado como aprovado.
+- **`skipped` também reprova:** quando os testes falham, o build Docker é pulado. O `CI passed` trata isso como falha, para nenhum caminho passar sem ter sido validado.
+
+**Regras dos rulesets** (as mesmas nas duas branches; versionadas como um ruleset único em [`.github/rulesets/protect-main-and-develop.json`](../.github/rulesets/protect-main-and-develop.json)):
+
+| Regra | Efeito |
+| --- | --- |
+| Restrict deletions | Ninguém apaga `main` nem `develop` |
+| Block force pushes | O histórico das branches não pode ser reescrito |
+| Require a pull request, 1 approval | Nada entra sem PR revisado por outra pessoa com permissão de escrita |
+| Require status checks: `CI passed` | O merge fica bloqueado até o CI inteiro passar |
+| Require branches to be up to date | O PR precisa conter a última versão da branch de destino, e o CI roda de novo sobre ela |
+| Sem *bypass* | A regra vale também para administradores |
+
+**Como aplicar ou conferir** (admin da organização): *Settings → Rules → Rulesets*. Para recriar do zero, **New ruleset → Import a ruleset** e escolher o arquivo JSON acima, que cobre `main` e `develop` num ruleset só. Nos rulesets atuais, editar **os dois** e marcar **Require status checks to pass**, **Require branches to be up to date before merging** e adicionar o check `CI passed` (ele só aparece na busca depois de ter rodado pelo menos uma vez).
 
 ---
 
@@ -406,7 +446,7 @@ Os testes definem o que validar; o CI garante que essa validação rode sempre, 
 | Interface | Telas no navegador com a API simulada | Média | Alguns | Playwright (14 specs) |
 | Integração | Partes juntas: repositório + banco, rota + serviço | Segundos | Vários | `@DataJpaTest`, `@SpringBootTest` |
 | Contrato | A API de um serviço responde no formato combinado | Segundos | Alguns | pytest do serviço de embeddings |
-| Unitário | Uma classe isolada | Milissegundos | Muitos | JUnit puro no backend |
+| Unitário | Uma classe, função ou hook isolado | Milissegundos | Muitos | JUnit puro no backend; Vitest no frontend (`useDashboard`, 13 testes) |
 
 ### 5.2 Backend: JUnit 5 + Spring Boot Test
 
@@ -478,11 +518,12 @@ wikilaw.semantic.backfill.enabled=false
 - Flyway, workers de importação e bootstrap desligados: os testes ficam isolados, rápidos e sem chamadas externas.
 - Embeddings e análise com IA ficam desligados por padrão (`WIKILAW_EMBEDDING_ENABLED` e `WIKILAW_GEMINI_ENABLED` valem `false`).
 
-### 5.3 Frontend: análise estática, tipos e Playwright
+### 5.3 Frontend: análise estática, testes unitários, tipos e Playwright
 
 | Camada | Ferramenta | Comando | Pega o quê |
 | --- | --- | --- | --- |
 | Análise estática | ESLint | `npm run lint` | Código fora do padrão, hooks usados errado |
+| Teste unitário | Vitest | `npm run test:unit` | Função ou hook que devolve o valor errado (por exemplo, o `useDashboard`) |
 | Checagem de tipos | TypeScript (`tsc -b`) | `npm run build` | Tipo errado passado para função ou componente |
 | Build | Vite | `npm run build` | Import quebrado, bundle que não gera |
 | Interface | Playwright | `npm run test:e2e` | Tela, filtro, paginação ou fluxo quebrado |
@@ -552,7 +593,7 @@ O SonarQube aponta bugs, vulnerabilidades, code smells, duplicação e cobertura
 | H2 no lugar do PostgreSQL | Testes usam H2 no modo PostgreSQL; os de pgvector são pulados | H2 não reproduz tudo (JSONB, pgvector); usar Testcontainers com PostgreSQL real |
 | API simulada no Playwright | Interface testada sem backend | Adicionar poucos E2E reais com `docker compose up` e testes de contrato |
 | IA sempre simulada | Nenhum teste chama o Gemini de verdade | Teste manual com chave real; um smoke test opcional com secret no GitHub |
-| Sem testes unitários no front | Lógica do front testada só pela interface | Adicionar Vitest + Testing Library |
+| Poucos testes unitários no front | O Vitest roda no CI desde a SCRUM-305, mas só o `useDashboard` tem testes | Cobrir os demais hooks e utilitários; adicionar Testing Library para componentes |
 | Cobertura sem limite | O JaCoCo mede a cobertura do backend e o relatório é publicado no artefato `backend-test-reports`, mas não há mínimo exigido | Definir um mínimo e medir o front com Vitest |
 | Sonar fora do CI | Análise só local | SonarCloud com quality gate no PR |
 | Sem CD | Imagens são construídas, mas não publicadas | Publicar no GitHub Container Registry e fazer deploy em homologação |
@@ -561,12 +602,11 @@ O SonarQube aponta bugs, vulnerabilidades, code smells, duplicação e cobertura
 
 ## 9. Próximos passos: de CI para CD
 
-1. **Proteção de branch** em `develop` (a `main` já exige PR): exigir os checks verdes e uma revisão para o merge.
-2. **Cobertura de testes**: exigir um mínimo no JaCoCo e ligar o quality gate do SonarCloud no PR.
-3. **Segurança**: Dependabot para dependências e scan de vulnerabilidades nas imagens (por exemplo, Trivy).
-4. **Release**: ao criar uma tag `v*`, publicar as imagens versionadas no GitHub Container Registry.
-5. **Continuous Delivery**: deploy automático em homologação; produção com aprovação manual (GitHub Environments).
-6. **Monitoramento**: health check (Spring Actuator) e logs centralizados, fechando o ciclo DevOps.
+1. **Cobertura de testes**: exigir um mínimo no JaCoCo e ligar o quality gate do SonarCloud no PR.
+2. **Segurança**: Dependabot para dependências e scan de vulnerabilidades nas imagens (por exemplo, Trivy).
+3. **Release**: ao criar uma tag `v*`, publicar as imagens versionadas no GitHub Container Registry.
+4. **Continuous Delivery**: deploy automático em homologação; produção com aprovação manual (GitHub Environments).
+5. **Monitoramento**: health check (Spring Actuator) e logs centralizados, fechando o ciclo DevOps.
 
 ---
 
@@ -579,6 +619,7 @@ O SonarQube aponta bugs, vulnerabilidades, code smells, duplicação e cobertura
 | Nova variável obrigatória no compose (`${VAR:?...}`) | Adicionar um valor descartável em `env` do job `docker-build` |
 | Novo teste que chama API externa | Simular a API (`HttpServer` falso no backend, `page.route` no Playwright); o CI não tem chaves |
 | Check vermelho | Abrir **Details** no PR e ver a [seção 4.11](#411-onde-ver-o-detalhe-de-uma-falha) |
+| Novo job no workflow | Incluir o job no `needs` do `ci-passed`; o ruleset não muda |
 | Rodar o pipeline sem novo commit | Aba **Actions** → **CI** → **Run workflow** |
 
 Para reproduzir o CI na máquina antes do push:
@@ -586,7 +627,7 @@ Para reproduzir o CI na máquina antes do push:
 ```bash
 cd embeddings && python -m pytest tests -q
 cd backend && ./mvnw --batch-mode verify
-cd frontend && npm ci && npm run lint && npm run build
+cd frontend && npm ci && npm run lint && npm run test:unit && npm run build
 cd frontend && npm run test:e2e -- --project=chromium
 POSTGRES_PASSWORD=ci-only-password docker compose config --quiet
 ```
@@ -646,9 +687,9 @@ Em máquinas virtuais Ubuntu criadas pelo GitHub para cada job e descartadas no 
 </details>
 
 <details>
-<summary><b>6. Por que o PR mostra 7 checks se o workflow tem 5 jobs?</b></summary>
+<summary><b>6. Por que o PR mostra 8 checks se o workflow tem 6 jobs?</b></summary>
 
-Porque o job do Playwright usa `strategy.matrix` com três navegadores. O GitHub cria uma cópia do job para cada um: chromium, firefox e webkit. São 4 jobs comuns + 3 cópias do Playwright.
+Porque o job do Playwright usa `strategy.matrix` com três navegadores. O GitHub cria uma cópia do job para cada um: chromium, firefox e webkit. São 5 jobs comuns + 3 cópias do Playwright. Desses 8, só o `CI passed` é obrigatório no ruleset, e ele depende de todos os outros.
 </details>
 
 <details>

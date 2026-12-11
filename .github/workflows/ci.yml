@@ -89,6 +89,9 @@ jobs:
       - name: Lint frontend
         run: npm run lint
 
+      - name: Run frontend unit tests
+        run: npm run test:unit
+
       - name: Build frontend
         run: npm run build
 
@@ -154,3 +157,31 @@ jobs:
 
       - name: Build application images
         run: docker compose build backend frontend
+
+  # The one check marked as required in the branch ruleset (US08). It waits for
+  # every job and fails unless all of them succeeded, so a skipped or cancelled
+  # job can't count as a pass. A new job only needs to be added to `needs`;
+  # the ruleset stays the same.
+  ci-passed:
+    name: CI passed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    if: ${{ always() }}
+    needs:
+      - embedding-service-tests
+      - backend-tests
+      - frontend-checks
+      - playwright-tests
+      - docker-build
+
+    steps:
+      - name: Fail unless every job succeeded
+        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') }}
+        env:
+          RESULTS: ${{ join(needs.*.result, ', ') }}
+        run: |
+          echo "::error::Some CI jobs did not succeed: $RESULTS"
+          exit 1
+
+      - name: All jobs succeeded
+        run: echo "All CI jobs succeeded."
