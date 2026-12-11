@@ -16,7 +16,7 @@ concurrency:
 jobs:
   embedding-service-tests:
     name: Embedding service contract tests
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
@@ -50,6 +50,19 @@ jobs:
 
       - name: Run backend tests
         run: ./mvnw --batch-mode verify
+
+      # Kept even when tests fail: the Surefire reports name each failing test
+      # with its stack trace, and the JaCoCo report shows what the tests cover.
+      - name: Upload backend test reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-test-reports
+          path: |
+            backend/target/surefire-reports/
+            backend/target/site/jacoco/
+          if-no-files-found: ignore
+          retention-days: 7
 
   frontend-checks:
     name: Frontend checks
@@ -90,7 +103,6 @@ jobs:
     container:
       image: mcr.microsoft.com/playwright:v1.62.1-noble
       options: --user 1001
-    continue-on-error: true
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -129,7 +141,7 @@ jobs:
     name: Build Docker images
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    needs: [backend-tests, frontend-checks, playwright-tests]
+    needs: [embedding-service-tests, backend-tests, frontend-checks, playwright-tests]
     env:
       POSTGRES_PASSWORD: ci-only-password
 
