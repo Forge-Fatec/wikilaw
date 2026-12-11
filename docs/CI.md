@@ -32,7 +32,8 @@ Um PR só é aprovado com todos os checks verdes. Isso faz do CI parte da **Defi
 | Ferramenta de CI | GitHub Actions (`.github/workflows/ci.yml`) |
 | Gatilhos | push em `main`/`develop`, todo `pull_request`, execução manual (`workflow_dispatch`) |
 | Máquina | Runners Linux hospedados pelo GitHub (`ubuntu-24.04` em todos os jobs) |
-| Jobs | 5 definidos; 7 checks no PR (o Playwright vira 3 pela matriz de navegadores) |
+| Jobs | 6 definidos; 8 checks no PR (o Playwright vira 3 pela matriz de navegadores; o `CI passed` resume todos) |
+| Merge protegido | Ruleset em `main` e `develop`: PR com 1 aprovação, branch atualizada e o check `CI passed` verde |
 | Serviço de embeddings | Python 3.12 + pytest: testes de contrato sem baixar o modelo |
 | Backend | Java 25 + Maven: `./mvnw --batch-mode verify` (75 classes de teste) |
 | Frontend | Node 22: `npm ci`, `npm run lint`, `npm run build` |
@@ -83,7 +84,7 @@ O ciclo DevOps costuma ser desenhado como um infinito: **Plan → Code → Build
 | Job | Conjunto de etapas que roda numa máquina própria | `embedding-service-tests`, `backend-tests`, `frontend-checks`, `playwright-tests`, `docker-build` |
 | Step | Um comando ou ação dentro de um job | `npm run lint`, `actions/checkout@v4` |
 | Runner | Máquina que executa o job | Ubuntu hospedado pelo GitHub |
-| Check | Resultado de um job exibido no PR (verde ou vermelho) | 7 checks no PR |
+| Check | Resultado de um job exibido no PR (verde ou vermelho) | 8 checks no PR |
 
 ### 2.5 Princípios de CI e como o projeto atende
 
@@ -109,7 +110,8 @@ O fluxo de trabalho liga cada história do Jira a uma branch e a um PR validado 
 3. Ele faz commits pequenos (Conventional Commits: `feat:`, `fix:`, `test:`, `docs:`, `ci:`) e envia com `git push`.
 4. Ele abre um PR. O pipeline roda automaticamente.
 5. Se algum check falhar, ele corrige e faz novo push; o pipeline roda de novo e a execução antiga é cancelada.
-6. Com todos os checks verdes e revisão de código aprovada, o PR é mesclado em `develop`.
+6. Com todos os checks verdes e revisão de código aprovada, o PR é mesclado em `develop`. O GitHub **impede** o merge antes disso: o ruleset da branch exige o check `CI passed` e 1 aprovação (ver a [seção 4.12](#412-checks-obrigatórios-e-regras-da-branch)).
+
 7. No fim da sprint, `develop` é mesclado em `main` por PR (a `main` não aceita push direto). O push em `main` roda o pipeline mais uma vez.
 
 > **Definition of Done:** código revisado + todos os checks do CI verdes + critérios de aceite da história atendidos.
@@ -323,7 +325,7 @@ docker-build:
 - **`POSTGRES_PASSWORD`**: o compose declara essa variável como obrigatória (`${POSTGRES_PASSWORD:?...}`). Sem ela, a validação falha. No CI é usada uma senha descartável, que não é a de produção. As chaves de API (DataJud, Gemini) são opcionais no compose e ficam vazias.
 - **`docker compose build backend frontend`** gera as duas imagens a partir dos Dockerfiles. O pipeline não sobe os containers nem publica as imagens. A imagem do serviço de embeddings não é construída no CI.
 
-### 4.8 Os 7 checks no PR
+### 4.8 Os 8 checks no PR
 
 O nome de cada check segue o formato **Workflow / Job (evento)**, por exemplo `CI / Backend unit tests (pull_request)`. O GitHub lista os checks em ordem alfabética, não na ordem de execução.
 
@@ -336,6 +338,7 @@ O nome de cada check segue o formato **Workflow / Job (evento)**, por exemplo `C
 | Playwright (firefox) | A interface funciona no Firefox? | Idem, no Firefox |
 | Playwright (webkit) | A interface funciona no Safari? | Idem, no motor do Safari |
 | Build Docker images | A aplicação pode ser empacotada para entrega? | Dockerfile ou compose inválido, dependência que não instala |
+| CI passed | Todos os jobs acima terminaram com sucesso? | Algum job falhou, foi cancelado ou pulado. É o check **obrigatório** para o merge |
 
 ### 4.9 O que acontece dentro de cada job
 
@@ -391,6 +394,41 @@ flowchart TD
 | Build Docker images | Log do step *Validate Compose configuration* ou *Build application images* |
 
 Para chegar lá: no PR, **Details** ao lado do check vermelho; os artefatos ficam no fim da página da execução (**Summary → Artifacts**).
+
+### 4.12 Checks obrigatórios e regras da branch
+
+O CI só protege o projeto se o GitHub **impedir** o merge de um PR vermelho. Isso é feito por um *ruleset* (regras da branch) aplicado a `main` e `develop`.
+
+```yaml
+ci-passed:
+  name: CI passed
+  runs-on: ubuntu-24.04
+  if: ${{ always() }}
+  needs: [embedding-service-tests, backend-tests, frontend-checks, playwright-tests, docker-build]
+  steps:
+    - name: Fail unless every job succeeded
+      if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') }}
+      run: exit 1
+    - name: All jobs succeeded
+      run: echo "All CI jobs succeeded."
+```
+
+- **Por que um check só:** o ruleset exige apenas `CI passed`. Ele espera todos os jobs (`needs`) e só fica verde se **todos** tiverem sucesso. Listar os 7 checks no ruleset também funcionaria, mas qualquer job renomeado ou novo navegador exigiria mudar a configuração do GitHub; com o check único, basta incluir o job no `needs`.
+- **`if: always()`:** o job roda mesmo quando um job anterior falhou. Sem isso ele seria pulado, e o GitHub trata um check obrigatório pulado como aprovado.
+- **`skipped` também reprova:** quando os testes falham, o build Docker é pulado. O `CI passed` trata isso como falha, para nenhum caminho passar sem ter sido validado.
+
+**Regras do ruleset** (versionadas em [`.github/rulesets/protect-main-and-develop.json`](../.github/rulesets/protect-main-and-develop.json)):
+
+| Regra | Efeito |
+| --- | --- |
+| Restrict deletions | Ninguém apaga `main` nem `develop` |
+| Block force pushes | O histórico das branches não pode ser reescrito |
+| Require a pull request, 1 approval | Nada entra sem PR revisado por outra pessoa com permissão de escrita |
+| Require status checks: `CI passed` | O merge fica bloqueado até o CI inteiro passar |
+| Require branches to be up to date | O PR precisa conter a última versão da branch de destino, e o CI roda de novo sobre ela |
+| Sem *bypass* | A regra vale também para administradores |
+
+**Como aplicar ou conferir** (admin da organização): *Settings → Rules → Rulesets*. Para criar do zero, **New ruleset → Import a ruleset** e escolher o arquivo JSON acima. Se o ruleset já existir, editar e marcar **Require status checks to pass**, **Require branches to be up to date before merging** e adicionar o check `CI passed` (ele só aparece na busca depois de ter rodado pelo menos uma vez).
 
 ---
 
@@ -561,12 +599,11 @@ O SonarQube aponta bugs, vulnerabilidades, code smells, duplicação e cobertura
 
 ## 9. Próximos passos: de CI para CD
 
-1. **Proteção de branch** em `develop` (a `main` já exige PR): exigir os checks verdes e uma revisão para o merge.
-2. **Cobertura de testes**: exigir um mínimo no JaCoCo e ligar o quality gate do SonarCloud no PR.
-3. **Segurança**: Dependabot para dependências e scan de vulnerabilidades nas imagens (por exemplo, Trivy).
-4. **Release**: ao criar uma tag `v*`, publicar as imagens versionadas no GitHub Container Registry.
-5. **Continuous Delivery**: deploy automático em homologação; produção com aprovação manual (GitHub Environments).
-6. **Monitoramento**: health check (Spring Actuator) e logs centralizados, fechando o ciclo DevOps.
+1. **Cobertura de testes**: exigir um mínimo no JaCoCo e ligar o quality gate do SonarCloud no PR.
+2. **Segurança**: Dependabot para dependências e scan de vulnerabilidades nas imagens (por exemplo, Trivy).
+3. **Release**: ao criar uma tag `v*`, publicar as imagens versionadas no GitHub Container Registry.
+4. **Continuous Delivery**: deploy automático em homologação; produção com aprovação manual (GitHub Environments).
+5. **Monitoramento**: health check (Spring Actuator) e logs centralizados, fechando o ciclo DevOps.
 
 ---
 
@@ -579,6 +616,7 @@ O SonarQube aponta bugs, vulnerabilidades, code smells, duplicação e cobertura
 | Nova variável obrigatória no compose (`${VAR:?...}`) | Adicionar um valor descartável em `env` do job `docker-build` |
 | Novo teste que chama API externa | Simular a API (`HttpServer` falso no backend, `page.route` no Playwright); o CI não tem chaves |
 | Check vermelho | Abrir **Details** no PR e ver a [seção 4.11](#411-onde-ver-o-detalhe-de-uma-falha) |
+| Novo job no workflow | Incluir o job no `needs` do `ci-passed`; o ruleset não muda |
 | Rodar o pipeline sem novo commit | Aba **Actions** → **CI** → **Run workflow** |
 
 Para reproduzir o CI na máquina antes do push:
@@ -646,9 +684,9 @@ Em máquinas virtuais Ubuntu criadas pelo GitHub para cada job e descartadas no 
 </details>
 
 <details>
-<summary><b>6. Por que o PR mostra 7 checks se o workflow tem 5 jobs?</b></summary>
+<summary><b>6. Por que o PR mostra 8 checks se o workflow tem 6 jobs?</b></summary>
 
-Porque o job do Playwright usa `strategy.matrix` com três navegadores. O GitHub cria uma cópia do job para cada um: chromium, firefox e webkit. São 4 jobs comuns + 3 cópias do Playwright.
+Porque o job do Playwright usa `strategy.matrix` com três navegadores. O GitHub cria uma cópia do job para cada um: chromium, firefox e webkit. São 5 jobs comuns + 3 cópias do Playwright. Desses 8, só o `CI passed` é obrigatório no ruleset, e ele depende de todos os outros.
 </details>
 
 <details>
