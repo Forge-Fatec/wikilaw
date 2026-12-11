@@ -36,7 +36,7 @@ Um PR só é aprovado com todos os checks verdes. Isso faz do CI parte da **Defi
 | Merge protegido | Ruleset em `main` e `develop`: PR com 1 aprovação, branch atualizada e o check `CI passed` verde |
 | Serviço de embeddings | Python 3.12 + pytest: testes de contrato sem baixar o modelo |
 | Backend | Java 25 + Maven: `./mvnw --batch-mode verify` (75 classes de teste) |
-| Frontend | Node 22: `npm ci`, `npm run lint`, `npm run build` |
+| Frontend | Node 22: `npm ci`, `npm run lint`, `npm run test:unit` (Vitest), `npm run build` |
 | Interface | Playwright em Chromium, Firefox e WebKit (14 arquivos `.spec.ts`), na imagem oficial do Playwright |
 | Empacotamento | `docker compose build backend frontend` |
 | Qualidade estática | SonarQube, executado localmente (fora do CI) |
@@ -143,7 +143,7 @@ flowchart TD
     subgraph paralelo [Em paralelo, uma máquina por job]
         P1[Embedding service<br/>contract tests]
         P2[Backend unit tests<br/>./mvnw verify]
-        P3[Frontend checks<br/>npm ci · lint · build]
+        P3[Frontend checks<br/>npm ci · lint · Vitest · build]
         P4[Playwright ×3<br/>chromium · firefox · webkit]
     end
     P1 & P2 & P3 & P4 --> N{Algum job falhou?}
@@ -262,11 +262,13 @@ frontend-checks:
       with: { node-version: "22", cache: npm, cache-dependency-path: frontend/package-lock.json }
     - run: npm ci
     - run: npm run lint
+    - run: npm run test:unit
     - run: npm run build
 ```
 
 - `npm ci` faz uma instalação limpa e exata, seguindo o `package-lock.json`. Ao contrário do `npm install`, ele nunca altera o lock e falha se o lock estiver fora de sincronia com o `package.json`.
 - `npm run lint` roda o ESLint (análise estática): encontra código fora do padrão, variáveis sem uso e uso incorreto de hooks do React, sem executar o código.
+- `npm run test:unit` roda os testes unitários do frontend com o **Vitest** (`vitest run`, arquivos `src/**/*.test.ts`): testam funções e hooks isolados, como o `useDashboard`, sem abrir navegador. Passou a rodar no CI na SCRUM-305; antes, os testes existiam mas o pipeline não os executava.
 - `npm run build` roda `tsc -b && vite build`: o TypeScript checa todos os tipos e o Vite gera o bundle de produção em `dist/`.
 
 ### 4.6 Job 4: Playwright (matriz de navegadores)
@@ -333,7 +335,7 @@ O nome de cada check segue o formato **Workflow / Job (evento)**, por exemplo `C
 | --- | --- | --- |
 | Embedding service contract tests | O serviço de embeddings respeita o contrato e os limites? | Rota, formato da resposta ou validação de entrada quebrados |
 | Backend unit tests | O backend compila e as regras de negócio funcionam? | Teste JUnit quebrado, erro de compilação, query inválida |
-| Frontend checks | O frontend segue o padrão, tem tipos corretos e gera build? | Erro de lint, erro de tipo, build de produção quebrado |
+| Frontend checks | O frontend segue o padrão, a lógica funciona, tem tipos corretos e gera build? | Erro de lint, teste unitário (Vitest) quebrado, erro de tipo, build de produção quebrado |
 | Playwright (chromium) | A interface funciona no Chrome/Edge? | Tela ou fluxo quebrado nesse navegador |
 | Playwright (firefox) | A interface funciona no Firefox? | Idem, no Firefox |
 | Playwright (webkit) | A interface funciona no Safari? | Idem, no motor do Safari |
@@ -353,7 +355,7 @@ flowchart TB
         B1[Checkout] --> B2[Setup Java<br/>cache Maven] --> B3[./mvnw verify<br/>compila · JUnit · .jar] --> B4[Upload dos relatórios<br/>mesmo com falha]
     end
     subgraph F [Frontend · Node 22]
-        F1[Checkout] --> F2[Setup Node<br/>cache npm] --> F3[npm ci] --> F4[npm run lint] --> F5[npm run build<br/>tsc + vite]
+        F1[Checkout] --> F2[Setup Node<br/>cache npm] --> F3[npm ci] --> F4[npm run lint] --> F6[npm run test:unit<br/>Vitest] --> F5[npm run build<br/>tsc + vite]
     end
     subgraph P [Playwright ×3 · imagem oficial]
         P1[Checkout + Setup Node] --> P2[npm ci] --> P3["npm run test:e2e<br/>só o projeto do navegador"] --> P4[Upload do relatório<br/>mesmo com falha]
@@ -389,7 +391,7 @@ flowchart TD
 | --- | --- |
 | Embedding service contract tests | Log do step *Test service without downloading model weights*: o pytest mostra o teste, a linha e o valor esperado |
 | Backend unit tests | Log do step *Run backend tests* (resumo `Tests run / Failures / Errors` e o `[ERROR]` de cada teste) e o artefato `backend-test-reports` |
-| Frontend checks | Log do step *Lint frontend* (arquivo, linha e regra do ESLint) ou *Build frontend* (arquivo, linha e código do erro `TS`) |
+| Frontend checks | Log do step *Lint frontend* (arquivo, linha e regra do ESLint), *Run frontend unit tests* (teste do Vitest, valor esperado e recebido) ou *Build frontend* (arquivo, linha e código do erro `TS`) |
 | Playwright (navegador) | Log do step *Run Playwright tests* e o artefato `playwright-report-<navegador>`, com screenshot, vídeo e trace |
 | Build Docker images | Log do step *Validate Compose configuration* ou *Build application images* |
 
@@ -444,7 +446,7 @@ Os testes definem o que validar; o CI garante que essa validação rode sempre, 
 | Interface | Telas no navegador com a API simulada | Média | Alguns | Playwright (14 specs) |
 | Integração | Partes juntas: repositório + banco, rota + serviço | Segundos | Vários | `@DataJpaTest`, `@SpringBootTest` |
 | Contrato | A API de um serviço responde no formato combinado | Segundos | Alguns | pytest do serviço de embeddings |
-| Unitário | Uma classe isolada | Milissegundos | Muitos | JUnit puro no backend |
+| Unitário | Uma classe, função ou hook isolado | Milissegundos | Muitos | JUnit puro no backend; Vitest no frontend (`useDashboard`, 13 testes) |
 
 ### 5.2 Backend: JUnit 5 + Spring Boot Test
 
@@ -516,11 +518,12 @@ wikilaw.semantic.backfill.enabled=false
 - Flyway, workers de importação e bootstrap desligados: os testes ficam isolados, rápidos e sem chamadas externas.
 - Embeddings e análise com IA ficam desligados por padrão (`WIKILAW_EMBEDDING_ENABLED` e `WIKILAW_GEMINI_ENABLED` valem `false`).
 
-### 5.3 Frontend: análise estática, tipos e Playwright
+### 5.3 Frontend: análise estática, testes unitários, tipos e Playwright
 
 | Camada | Ferramenta | Comando | Pega o quê |
 | --- | --- | --- | --- |
 | Análise estática | ESLint | `npm run lint` | Código fora do padrão, hooks usados errado |
+| Teste unitário | Vitest | `npm run test:unit` | Função ou hook que devolve o valor errado (por exemplo, o `useDashboard`) |
 | Checagem de tipos | TypeScript (`tsc -b`) | `npm run build` | Tipo errado passado para função ou componente |
 | Build | Vite | `npm run build` | Import quebrado, bundle que não gera |
 | Interface | Playwright | `npm run test:e2e` | Tela, filtro, paginação ou fluxo quebrado |
@@ -590,7 +593,7 @@ O SonarQube aponta bugs, vulnerabilidades, code smells, duplicação e cobertura
 | H2 no lugar do PostgreSQL | Testes usam H2 no modo PostgreSQL; os de pgvector são pulados | H2 não reproduz tudo (JSONB, pgvector); usar Testcontainers com PostgreSQL real |
 | API simulada no Playwright | Interface testada sem backend | Adicionar poucos E2E reais com `docker compose up` e testes de contrato |
 | IA sempre simulada | Nenhum teste chama o Gemini de verdade | Teste manual com chave real; um smoke test opcional com secret no GitHub |
-| Sem testes unitários no front | Lógica do front testada só pela interface | Adicionar Vitest + Testing Library |
+| Poucos testes unitários no front | O Vitest roda no CI desde a SCRUM-305, mas só o `useDashboard` tem testes | Cobrir os demais hooks e utilitários; adicionar Testing Library para componentes |
 | Cobertura sem limite | O JaCoCo mede a cobertura do backend e o relatório é publicado no artefato `backend-test-reports`, mas não há mínimo exigido | Definir um mínimo e medir o front com Vitest |
 | Sonar fora do CI | Análise só local | SonarCloud com quality gate no PR |
 | Sem CD | Imagens são construídas, mas não publicadas | Publicar no GitHub Container Registry e fazer deploy em homologação |
@@ -624,7 +627,7 @@ Para reproduzir o CI na máquina antes do push:
 ```bash
 cd embeddings && python -m pytest tests -q
 cd backend && ./mvnw --batch-mode verify
-cd frontend && npm ci && npm run lint && npm run build
+cd frontend && npm ci && npm run lint && npm run test:unit && npm run build
 cd frontend && npm run test:e2e -- --project=chromium
 POSTGRES_PASSWORD=ci-only-password docker compose config --quiet
 ```
