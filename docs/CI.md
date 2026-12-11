@@ -399,7 +399,7 @@ Para chegar lá: no PR, **Details** ao lado do check vermelho; os artefatos fica
 
 ### 4.12 Checks obrigatórios e regras da branch
 
-O CI só protege o projeto se o GitHub **impedir** o merge de um PR vermelho. Isso é feito por um *ruleset* (regras da branch) aplicado a `main` e `develop`.
+O CI só protege o projeto se o GitHub **impedir** o merge de um PR vermelho. Isso é feito por *rulesets* (regras de branch). No repositório existem dois, com as mesmas regras: **"develop"** (só a `develop`) e **"block main pushes"** (só a `main`). O check `CI passed` passou a ser obrigatório nos dois em 11/12/2026 (SCRUM-305).
 
 ```yaml
 ci-passed:
@@ -419,7 +419,7 @@ ci-passed:
 - **`if: always()`:** o job roda mesmo quando um job anterior falhou. Sem isso ele seria pulado, e o GitHub trata um check obrigatório pulado como aprovado.
 - **`skipped` também reprova:** quando os testes falham, o build Docker é pulado. O `CI passed` trata isso como falha, para nenhum caminho passar sem ter sido validado.
 
-**Regras do ruleset** (versionadas em [`.github/rulesets/protect-main-and-develop.json`](../.github/rulesets/protect-main-and-develop.json)):
+**Regras dos rulesets** (as mesmas nas duas branches; versionadas como um ruleset único em [`.github/rulesets/protect-main-and-develop.json`](../.github/rulesets/protect-main-and-develop.json)):
 
 | Regra | Efeito |
 | --- | --- |
@@ -430,7 +430,7 @@ ci-passed:
 | Require branches to be up to date | O PR precisa conter a última versão da branch de destino, e o CI roda de novo sobre ela |
 | Sem *bypass* | A regra vale também para administradores |
 
-**Como aplicar ou conferir** (admin da organização): *Settings → Rules → Rulesets*. Para criar do zero, **New ruleset → Import a ruleset** e escolher o arquivo JSON acima. Se o ruleset já existir, editar e marcar **Require status checks to pass**, **Require branches to be up to date before merging** e adicionar o check `CI passed` (ele só aparece na busca depois de ter rodado pelo menos uma vez).
+**Como aplicar ou conferir** (admin da organização): *Settings → Rules → Rulesets*. Para recriar do zero, **New ruleset → Import a ruleset** e escolher o arquivo JSON acima, que cobre `main` e `develop` num ruleset só. Nos rulesets atuais, editar **os dois** e marcar **Require status checks to pass**, **Require branches to be up to date before merging** e adicionar o check `CI passed` (ele só aparece na busca depois de ter rodado pelo menos uma vez).
 
 ---
 
